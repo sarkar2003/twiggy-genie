@@ -506,8 +506,8 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
             message: 'Group Order Links & Remote MCP Token',
             child: TextButton.icon(
               onPressed: _openSettings,
-              icon: const Icon(LucideIcons.settings, size: 16, color: TwiggyTheme.gold),
-              label: const Text('Settings', style: TextStyle(color: TwiggyTheme.gold)),
+              icon: const Icon(LucideIcons.layoutGrid, size: 16, color: TwiggyTheme.gold),
+              label: const Text('Additional Features', style: TextStyle(color: TwiggyTheme.gold)),
             ),
           ),
           const SizedBox(width: 12),

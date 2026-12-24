@@ -44,6 +44,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _selectedRestaurantId = widget.activeRestaurantId!;
     }
     _loadMcpToken();
+    _loadExistingGroup();
+  }
+
+  Future<void> _loadExistingGroup() async {
+    try {
+      final res = await widget.api.getActiveGroupOrder();
+      if (res['active'] == true && mounted) {
+        final sharePath = res['share_path']?.toString() ?? '';
+        final group = res['group'] as Map<String, dynamic>?;
+        setState(() {
+          if (group != null && group['restaurantId'] != null) {
+            _selectedRestaurantId = group['restaurantId'].toString();
+          }
+          _groupShareUrl = '${Uri.base.origin}$sharePath';
+          _groupRouteName = sharePath.startsWith('/#') ? sharePath.substring(2) : sharePath;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadMcpToken() async {
@@ -117,9 +135,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         surfaceTintColor: Colors.transparent,
         title: const Row(
           children: [
-            Icon(LucideIcons.settings, color: TwiggyTheme.gold, size: 20),
+            Icon(LucideIcons.layoutGrid, color: TwiggyTheme.gold, size: 20),
             SizedBox(width: 8),
-            Text('Settings & Integrations', style: TextStyle(fontWeight: FontWeight.w700)),
+            Text('Additional Features', style: TextStyle(fontWeight: FontWeight.w700)),
           ],
         ),
       ),
@@ -189,8 +207,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ElevatedButton.icon(
                             onPressed: _creatingGroup ? null : _createGroupOrder,
-                            icon: const Icon(LucideIcons.link, size: 16),
-                            label: Text(_creatingGroup ? 'Creating...' : 'Generate Shareable Link'),
+                            icon: Icon(_groupShareUrl == null ? LucideIcons.link : LucideIcons.refreshCw, size: 16),
+                            label: Text(_creatingGroup
+                                ? 'Syncing...'
+                                : (_groupShareUrl == null ? 'Generate Shareable Link' : 'Sync Cart to Active Group')),
                           ),
                         ],
                       ),

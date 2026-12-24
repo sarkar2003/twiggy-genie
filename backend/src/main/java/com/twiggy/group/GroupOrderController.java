@@ -38,9 +38,16 @@ public class GroupOrderController {
             Integer quantity
     ) {}
 
+    @GetMapping("/active")
+    public Map<String, Object> getActive(Authentication auth) {
+        return groupService.findActiveForHost((UserProfile) auth.getPrincipal())
+                .map(g -> Map.<String, Object>of("active", true, "group", g, "share_path", "/#/group/" + g.groupId()))
+                .orElseGet(() -> Map.of("active", false));
+    }
+
     @PostMapping
     public Map<String, Object> create(Authentication auth, @RequestBody CreateGroupRequest req) {
-        GroupOrderModels.GroupOrder g = groupService.create((UserProfile) auth.getPrincipal(), req.restaurant_id());
+        GroupOrderModels.GroupOrder g = groupService.createOrGetActive((UserProfile) auth.getPrincipal(), req.restaurant_id());
         return Map.of("group", g, "share_path", "/#/group/" + g.groupId());
     }
 

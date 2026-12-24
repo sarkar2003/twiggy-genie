@@ -223,6 +223,32 @@ public class HybridDataStore implements DataStore {
     }
 
     @Override
+    public Optional<GroupOrderModels.GroupOrder> findOpenGroupByHost(String hostUid) {
+        Optional<GroupOrderModels.GroupOrder> mem = groupOrders.values().stream()
+                .filter(g -> g.hostUid().equals(hostUid) && g.status() == GroupOrderModels.GroupStatus.OPEN)
+                .max(Comparator.comparing(GroupOrderModels.GroupOrder::createdAt));
+        if (mem.isPresent()) return mem;
+        if (firestore != null) {
+            try {
+                var docs = firestore.collection("groupOrders")
+                        .whereEqualTo("hostUid", hostUid)
+                        .whereEqualTo("status", GroupOrderModels.GroupStatus.OPEN.name())
+                        .limit(5).get().get().getDocuments();
+                GroupOrderModels.GroupOrder latest = null;
+                for (var doc : docs) {
+                    GroupOrderModels.GroupOrder g = fromMap(doc.getData(), GroupOrderModels.GroupOrder.class);
+                    groupOrders.put(g.groupId(), g);
+                    if (latest == null || g.createdAt().isAfter(latest.createdAt())) latest = g;
+                }
+                return Optional.ofNullable(latest);
+            } catch (Exception e) {
+                log.warn("Firestore findOpenGroupByHost failed: {}", e.getMessage());
+            }
+        }
+        return Optional.empty();
+    }
+
+    @Override
     @Scheduled(fixedDelay = 21_600_000L) // every 6 hours
     public int purgeExpiredEvalUsers() {
         Instant cutoff = Instant.now().minus(Duration.ofDays(7));

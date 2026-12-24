@@ -32,8 +32,37 @@ public class GroupOrderService {
         this.commerce = commerce;
     }
 
-    public GroupOrderModels.GroupOrder create(UserProfile host, String restaurantId) {
+    public Optional<GroupOrderModels.GroupOrder> findActiveForHost(UserProfile host) {
+        return store.findOpenGroupByHost(host.id());
+    }
+
+    /**
+     * Single active group per host/session:
+     * If the host already has an OPEN group, reuses that exact groupId and syncs the host's latest cart items
+     * instead of creating duplicate group instances.
+     */
+    public GroupOrderModels.GroupOrder createOrGetActive(UserProfile host, String restaurantId) {
         CartModels.Cart hostCart = store.getCart(host.id());
+        Optional<GroupOrderModels.GroupOrder> existingOpt = store.findOpenGroupByHost(host.id());
+        if (existingOpt.isPresent()) {
+            GroupOrderModels.GroupOrder existing = existingOpt.get();
+            Map<String, GroupOrderModels.ParticipantEntry> participants = new LinkedHashMap<>(existing.participants());
+            if (hostCart.restaurantId() != null && hostCart.restaurantId().equals(existing.restaurantId()) && !hostCart.items().isEmpty()) {
+                String hostLabel = (host.name() == null || host.name().isBlank() ? "Host" : host.name()) + " (Host)";
+                participants.put(host.id(), new GroupOrderModels.ParticipantEntry(
+                        host.id(), hostLabel, host.diet().code(), host.allergens(),
+                        List.copyOf(hostCart.items()), sha256("HOST:" + host.id())
+                ));
+                GroupOrderModels.GroupOrder synced = new GroupOrderModels.GroupOrder(
+                        existing.groupId(), existing.hostUid(), existing.restaurantId(), existing.restaurantName(),
+                        existing.city(), existing.status(), participants, existing.createdAt()
+                );
+                store.saveGroupOrder(synced);
+                return synced;
+            }
+            return existing;
+        }
+
         String targetRestId = (restaurantId != null && !restaurantId.isBlank())
                 ? restaurantId
                 : (hostCart.restaurantId() != null ? hostCart.restaurantId() : "R001");
@@ -61,6 +90,10 @@ public class GroupOrderService {
         );
         store.saveGroupOrder(group);
         return group;
+    }
+
+    public GroupOrderModels.GroupOrder create(UserProfile host, String restaurantId) {
+        return createOrGetActive(host, restaurantId);
     }
 
     public GroupOrderModels.GroupOrder get(String groupId) {

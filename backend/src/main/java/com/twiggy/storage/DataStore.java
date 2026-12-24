@@ -29,6 +29,7 @@ public interface DataStore {
 
     void saveGroupOrder(GroupOrderModels.GroupOrder group);
     Optional<GroupOrderModels.GroupOrder> findGroupOrder(String groupId);
+    Optional<GroupOrderModels.GroupOrder> findOpenGroupByHost(String hostUid);
 
     int purgeExpiredEvalUsers();
 }

@@ -61,6 +61,12 @@ class TwiggyApiClient {
     return jsonDecode(res.body) as List<dynamic>;
   }
 
+  Future<Map<String, dynamic>> getActiveGroupOrder() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/groups/active'), headers: _headers()).timeout(_reqTimeout);
+    if (res.statusCode >= 400) return {'active': false};
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> createGroupOrder(String restaurantId) async {
     final res = await http
         .post(

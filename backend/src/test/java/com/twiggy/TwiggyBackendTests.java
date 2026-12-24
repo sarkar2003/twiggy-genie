@@ -112,6 +112,10 @@ class TwiggyBackendTests {
         GroupOrderModels.GroupOrder g = groupService.create(host, "R001");
         assertEquals(4, g.participants().get(host.id()).items().getFirst().quantity());
 
+        // Calling create again for the same host reuses the SINGLE active group (no duplicates!)
+        GroupOrderModels.GroupOrder g2 = groupService.create(host, "R001");
+        assertEquals(g.groupId(), g2.groupId());
+
         // Friend tries to reduce Host's 4 dosas to 3 -> HARD BLOCKED
         GuardrailException hostBlock = assertThrows(GuardrailException.class, () ->
                 groupService.updateParticipantItem(g.groupId(), null, host.id(), "fake-tok", "Friend", "veg", List.of(), "D0001", -1));
