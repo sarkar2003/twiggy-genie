@@ -31,15 +31,31 @@ public class GroupOrderService {
     }
 
     public GroupOrderModels.GroupOrder create(UserProfile host, String restaurantId) {
-        Restaurant r = catalog.findRestaurant(restaurantId)
-                .orElseThrow(() -> new IllegalArgumentException("Restaurant not found: " + restaurantId));
+        CartModels.Cart hostCart = store.getCart(host.id());
+        // Prefer host's active cart restaurant if restaurantId is blank
+        String targetRestId = (restaurantId != null && !restaurantId.isBlank())
+                ? restaurantId
+                : (hostCart.restaurantId() != null ? hostCart.restaurantId() : "R001");
+
+        Restaurant r = catalog.findRestaurant(targetRestId)
+                .orElseThrow(() -> new IllegalArgumentException("Restaurant not found: " + targetRestId));
         if (!r.isOpen()) {
             throw new GuardrailException("RESTAURANT_CLOSED", "Cannot start a group order for closed restaurant " + r.name(), List.of());
         }
+
+        // Seed the group with the host's existing cart items from this restaurant (without clearing host's cart!)
+        Map<String, GroupOrderModels.ParticipantEntry> participants = new LinkedHashMap<>();
+        if (hostCart.restaurantId() != null && hostCart.restaurantId().equals(r.id()) && !hostCart.items().isEmpty()) {
+            String hostLabel = (host.name() == null || host.name().isBlank() ? "Host" : host.name()) + " (Host)";
+            participants.put(host.id(), new GroupOrderModels.ParticipantEntry(
+                    host.id(), hostLabel, host.diet().code(), host.allergens(), List.copyOf(hostCart.items())
+            ));
+        }
+
         String groupId = "grp_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         GroupOrderModels.GroupOrder group = new GroupOrderModels.GroupOrder(
                 groupId, host.id(), r.id(), r.name(), r.city(),
-                GroupOrderModels.GroupStatus.OPEN, new LinkedHashMap<>(), Instant.now()
+                GroupOrderModels.GroupStatus.OPEN, participants, Instant.now()
         );
         store.saveGroupOrder(group);
         return group;
@@ -52,7 +68,7 @@ public class GroupOrderService {
 
     public GroupOrderModels.GroupOrder addItem(
             String groupId, String participantId, String participantName,
-            String dietRaw, List<String> allergensRaw, String dishId, int quantity
+            String dietRaw, List<String> allergensRaw, String dishId, int deltaQuantity
     ) {
         GroupOrderModels.GroupOrder g = get(groupId);
         if (g.status() != GroupOrderModels.GroupStatus.OPEN) {
@@ -68,22 +84,37 @@ public class GroupOrderService {
         Diet diet = Diet.parse(dietRaw);
         List<String> allergens = Allergen.normalizeAll(allergensRaw);
         UserProfile participantProfile = UserProfile.ephemeral(g.city(), diet, allergens);
-        if (quantity > 0) {
+        if (deltaQuantity > 0) {
             guardrails.validateDish(participantProfile, r, d);
         }
 
         Map<String, GroupOrderModels.ParticipantEntry> participants = new LinkedHashMap<>(g.participants());
-        String pid = (participantId == null || participantId.isBlank()) ? "p_" + UUID.randomUUID().toString().substring(0, 6) : participantId;
+        String pid = (participantId == null || participantId.isBlank())
+                ? "p_" + UUID.randomUUID().toString().substring(0, 6) : participantId;
         GroupOrderModels.ParticipantEntry existing = participants.get(pid);
         List<CartModels.CartItem> items = existing == null ? new ArrayList<>() : new ArrayList<>(existing.items());
-        items.removeIf(it -> it.dishId().equals(dishId));
-        if (quantity > 0) {
-            items.add(new CartModels.CartItem(d.id(), d.name(), quantity, d.price(), d.prepMinutes()));
+
+        int prevQty = 0;
+        for (CartModels.CartItem it : items) {
+            if (it.dishId().equals(dishId)) {
+                prevQty = it.quantity();
+                break;
+            }
         }
-        participants.put(pid, new GroupOrderModels.ParticipantEntry(
-                pid, participantName == null || participantName.isBlank() ? "Friend" : participantName,
-                diet.code(), allergens, List.copyOf(items)
-        ));
+        items.removeIf(it -> it.dishId().equals(dishId));
+        int newQty = deltaQuantity == 0 ? 0 : Math.max(0, prevQty + deltaQuantity);
+        if (newQty > 0) {
+            items.add(new CartModels.CartItem(d.id(), d.name(), newQty, d.price(), d.prepMinutes()));
+        }
+
+        if (items.isEmpty()) {
+            participants.remove(pid);
+        } else {
+            participants.put(pid, new GroupOrderModels.ParticipantEntry(
+                    pid, participantName == null || participantName.isBlank() ? "Friend" : participantName,
+                    diet.code(), allergens, List.copyOf(items)
+            ));
+        }
 
         GroupOrderModels.GroupOrder updated = new GroupOrderModels.GroupOrder(
                 g.groupId(), g.hostUid(), g.restaurantId(), g.restaurantName(), g.city(),

@@ -160,19 +160,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         runSpacing: 12,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          SizedBox(
-                            width: 300,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _sampleRestaurants.any((r) => r.$1 == _selectedRestaurantId)
-                                  ? _selectedRestaurantId
-                                  : _sampleRestaurants.first.$1,
-                              decoration: const InputDecoration(labelText: 'Restaurant for Group Order', isDense: true),
-                              items: _sampleRestaurants
-                                  .map((r) => DropdownMenuItem(value: r.$1, child: Text(r.$2)))
-                                  .toList(),
-                              onChanged: (v) => setState(() => _selectedRestaurantId = v ?? 'R001'),
+                          if (widget.activeRestaurantId != null && widget.activeRestaurantId!.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: TwiggyTheme.surfaceAlt,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: TwiggyTheme.gold.withValues(alpha: 0.4)),
+                              ),
+                              child: Text(
+                                'Active Cart Restaurant: ${widget.activeRestaurantId} (your existing cart items will be included automatically)',
+                                style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold),
+                              ),
+                            )
+                          else
+                            SizedBox(
+                              width: 300,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _sampleRestaurants.any((r) => r.$1 == _selectedRestaurantId)
+                                    ? _selectedRestaurantId
+                                    : _sampleRestaurants.first.$1,
+                                decoration: const InputDecoration(labelText: 'Restaurant for Group Order', isDense: true),
+                                items: _sampleRestaurants
+                                    .map((r) => DropdownMenuItem(value: r.$1, child: Text(r.$2)))
+                                    .toList(),
+                                onChanged: (v) => setState(() => _selectedRestaurantId = v ?? 'R001'),
+                              ),
                             ),
-                          ),
                           ElevatedButton.icon(
                             onPressed: _creatingGroup ? null : _createGroupOrder,
                             icon: const Icon(LucideIcons.link, size: 16),

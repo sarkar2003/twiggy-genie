@@ -30,6 +30,10 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
 
   final TwiggyApiClient _friendApi = TwiggyApiClient();
   final String _participantId = 'p_${DateTime.now().millisecondsSinceEpoch % 100000}';
+  Timer? _syncTimer;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _fsSub;
+  Map<String, dynamic>? _liveGroupData;
+  bool _loadingBasket = true;
 
   String _diet = 'veg';
   final Set<String> _allergens = {};
@@ -59,14 +63,53 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   void initState() {
     super.initState();
     _loadGroupAndMenu();
+    _startLiveBasketSync();
   }
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
+    _fsSub?.cancel();
     _nameCtrl.dispose();
     _chatCtrl.dispose();
     _chatScroll.dispose();
     super.dispose();
+  }
+
+  /// Combines real-time Cloud Firestore snapshots with a 3s HTTP fallback poll
+  /// so both host and friends always see every dish addition immediately.
+  void _startLiveBasketSync() {
+    _fsSub = FirebaseFirestore.instance
+        .collection('groupOrders')
+        .doc(widget.groupId)
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      if (snap.exists && snap.data() != null) {
+        setState(() {
+          _liveGroupData = snap.data();
+          _loadingBasket = false;
+        });
+      }
+    }, onError: (_) {});
+
+    _fetchGroupSnapshotHttp();
+    _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) => _fetchGroupSnapshotHttp());
+  }
+
+  Future<void> _fetchGroupSnapshotHttp() async {
+    try {
+      final res = await http
+          .get(Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/public'))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200 && mounted) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        setState(() {
+          _liveGroupData = data;
+          _loadingBasket = false;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadGroupAndMenu() async {
@@ -178,7 +221,10 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
           _statusIsError = true;
         });
       } else {
+        final updatedGroup = jsonDecode(res.body) as Map<String, dynamic>;
         setState(() {
+          _liveGroupData = updatedGroup;
+          _loadingBasket = false;
           _statusMsg = 'Added ${dish['name']} (Rs.${dish['price']}) to the live group basket.';
           _statusIsError = false;
         });
@@ -573,82 +619,72 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('groupOrders').doc(widget.groupId).snapshots(),
-          builder: (context, snap) {
-            if (snap.connectionState == ConnectionState.waiting) {
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _shimmerBox(height: 18, width: 160, radius: 4),
-                      const SizedBox(height: 12),
-                      _shimmerBox(height: 44),
-                      const SizedBox(height: 8),
-                      _shimmerBox(height: 44),
-                    ],
-                  ),
-                ),
-              );
-            }
-            if (snap.hasError) {
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text('Live basket sync error: ${snap.error}', style: const TextStyle(color: TwiggyTheme.primary, fontSize: 12)),
-                ),
-              );
-            }
-            final data = snap.data?.data();
-            final participants = (data?['participants'] as Map<String, dynamic>?) ?? {};
-            int groupTotal = 0;
-            for (final raw in participants.values) {
-              final items = ((raw as Map<String, dynamic>)['items'] as List<dynamic>?) ?? [];
-              for (final it in items) {
-                groupTotal += ((it['unitPrice'] ?? 0) as num).toInt() * ((it['quantity'] ?? 1) as num).toInt();
-              }
-            }
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(LucideIcons.shoppingBag, size: 16, color: TwiggyTheme.primary),
-                        const SizedBox(width: 8),
-                        const Text('Live Group Basket', style: TextStyle(fontWeight: FontWeight.w700)),
-                        const Spacer(),
-                        Text('Rs.$groupTotal', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (participants.isEmpty)
-                      const Text('No dishes added yet. Friends can add any dish from the menu!', style: TextStyle(color: TwiggyTheme.muted, fontSize: 13))
-                    else
-                      ...participants.values.map((raw) {
-                        final p = raw as Map<String, dynamic>;
-                        final items = (p['items'] as List<dynamic>?) ?? [];
-                        return ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text('${p['name']} (${p['diet']})', style: const TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: Text(
-                            items.map((i) => '${i['dishName']} x${i['quantity']} (Rs.${i['unitPrice']})').join(', '),
-                            style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
-                          ),
-                        );
-                      }),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
+        _buildLiveBasketCard(),
       ],
+    );
+  }
+
+  Widget _buildLiveBasketCard() {
+    if (_loadingBasket && _liveGroupData == null) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _shimmerBox(height: 18, width: 160, radius: 4),
+              const SizedBox(height: 12),
+              _shimmerBox(height: 44),
+              const SizedBox(height: 8),
+              _shimmerBox(height: 44),
+            ],
+          ),
+        ),
+      );
+    }
+    final participants = (_liveGroupData?['participants'] as Map<String, dynamic>?) ?? {};
+    int groupTotal = 0;
+    for (final raw in participants.values) {
+      final items = ((raw as Map<String, dynamic>)['items'] as List<dynamic>?) ?? [];
+      for (final it in items) {
+        groupTotal += ((it['unitPrice'] ?? 0) as num).toInt() * ((it['quantity'] ?? 1) as num).toInt();
+      }
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(LucideIcons.shoppingBag, size: 16, color: TwiggyTheme.primary),
+                const SizedBox(width: 8),
+                const Text('Live Group Basket (Auto-Sync)', style: TextStyle(fontWeight: FontWeight.w700)),
+                const Spacer(),
+                Text('Rs.$groupTotal', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (participants.isEmpty)
+              const Text('No dishes added yet. Friends can add any dish from the menu!', style: TextStyle(color: TwiggyTheme.muted, fontSize: 13))
+            else
+              ...participants.values.map((raw) {
+                final p = raw as Map<String, dynamic>;
+                final items = (p['items'] as List<dynamic>?) ?? [];
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${p['name']} (${p['diet']})', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    items.map((i) => '${i['dishName']} x${i['quantity']} (Rs.${i['unitPrice']})').join(', '),
+                    style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
     );
   }
 }

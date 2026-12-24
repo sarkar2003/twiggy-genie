@@ -11,6 +11,8 @@ import 'firebase_options.dart';
 import 'group/group_order_screen.dart';
 import 'settings/settings_screen.dart';
 
+final TwiggyApiClient globalApi = TwiggyApiClient();
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
@@ -22,7 +24,6 @@ class TwiggyGenieApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sharedApi = TwiggyApiClient();
     return MaterialApp(
       title: 'Twiggy Genie',
       debugShowCheckedModeBanner: false,
@@ -31,9 +32,9 @@ class TwiggyGenieApp extends StatelessWidget {
         final name = settings.name ?? '/';
         if (name.startsWith('/group/')) {
           final groupId = name.substring('/group/'.length);
-          return MaterialPageRoute(builder: (_) => GroupOrderScreen(groupId: groupId, api: sharedApi));
+          return MaterialPageRoute(builder: (_) => GroupOrderScreen(groupId: groupId, api: globalApi));
         }
-        return MaterialPageRoute(builder: (_) => TwiggyWorkspaceScreen(api: sharedApi));
+        return MaterialPageRoute(builder: (_) => TwiggyWorkspaceScreen(api: globalApi));
       },
     );
   }
@@ -415,12 +416,12 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     await _bootstrap(forceNewEvalToken: true);
   }
 
-  void _openSettings() {
+  Future<void> _openSettings() async {
     if (_hasUnappliedProfileChanges) {
       _promptApplyRequired();
       return;
     }
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
           api: _api,
@@ -428,6 +429,8 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         ),
       ),
     );
+    // Refresh cart/orders when returning from Settings / Group Room without resetting token
+    await _refreshData();
   }
 
   /// Wraps any region outside the Profile & Guardrails card so taps while dirty trigger the Apply SnackBar.
