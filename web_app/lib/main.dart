@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shimmer/shimmer.dart';
 import 'chat/voice_controller.dart';
 import 'core/api_client.dart';
 import 'core/theme.dart';
@@ -91,6 +92,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
 
   String? _sessionId;
   bool _connecting = true;
+  bool _applyingProfile = false;
   String? _connectionError;
   bool _streaming = false;
 
@@ -162,38 +164,44 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   }
 
   Future<void> _applyProfile() async {
-    _appliedCity = _city;
-    _appliedDiet = _diet;
-    _appliedAllergens = Set<String>.from(_allergens);
-    _appliedBudget = _budget;
-    _sessionId = null; // fresh genie session with updated guardrails
-    if (_firebaseUser != null) {
-      try {
-        final idTok = await _firebaseUser!.getIdToken();
-        if (idTok != null) _api.bearerToken = idTok;
-        await _api.updateProfile(
-          diet: _appliedDiet,
-          allergens: _appliedAllergens.toList(),
-          city: _appliedCity,
-          budget: _appliedBudget,
-        );
-        await _refreshData();
-      } catch (_) {
-        await _bootstrap(forceNewEvalToken: false);
+    if (_applyingProfile) return;
+    setState(() => _applyingProfile = true);
+    try {
+      _appliedCity = _city;
+      _appliedDiet = _diet;
+      _appliedAllergens = Set<String>.from(_allergens);
+      _appliedBudget = _budget;
+      _sessionId = null; // fresh genie session with updated guardrails
+      if (_firebaseUser != null) {
+        try {
+          final idTok = await _firebaseUser!.getIdToken();
+          if (idTok != null) _api.bearerToken = idTok;
+          await _api.updateProfile(
+            diet: _appliedDiet,
+            allergens: _appliedAllergens.toList(),
+            city: _appliedCity,
+            budget: _appliedBudget,
+          );
+          await _refreshData();
+        } catch (_) {
+          await _bootstrap(forceNewEvalToken: false);
+        }
+      } else {
+        await _bootstrap(forceNewEvalToken: true);
       }
-    } else {
-      await _bootstrap(forceNewEvalToken: true);
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      final budgetText = _appliedBudget == null ? 'No limit' : 'Rs.$_appliedBudget';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Profile applied: $_city • ${_diet.toUpperCase()} • Budget: $budgetText • Blocked: ${_allergens.isEmpty ? "none" : _allergens.join(", ")}',
+      if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        final budgetText = _appliedBudget == null ? 'No limit' : 'Rs.$_appliedBudget';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Profile applied: $_city • ${_diet.toUpperCase()} • Budget: $budgetText • Blocked: ${_allergens.isEmpty ? "none" : _allergens.join(", ")}',
+            ),
           ),
-        ),
-      );
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _applyingProfile = false);
     }
   }
 
@@ -760,14 +768,35 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                   const SizedBox(width: 8),
                   const Text('Profile & Guardrails', style: TextStyle(fontWeight: FontWeight.w700)),
                   const Spacer(),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: dirty ? TwiggyTheme.primary : TwiggyTheme.surfaceAlt,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  if (_applyingProfile)
+                    Shimmer.fromColors(
+                      baseColor: TwiggyTheme.primary,
+                      highlightColor: TwiggyTheme.gold,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: TwiggyTheme.primary,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(LucideIcons.sparkles, size: 13, color: TwiggyTheme.textPrimary),
+                            SizedBox(width: 6),
+                            Text('Applying...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: dirty ? TwiggyTheme.primary : TwiggyTheme.surfaceAlt,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      ),
+                      onPressed: dirty ? _applyProfile : null,
+                      child: Text(dirty ? 'Apply Changes' : 'Applied', style: const TextStyle(fontSize: 12)),
                     ),
-                    onPressed: dirty ? _applyProfile : null,
-                    child: Text(dirty ? 'Apply Changes' : 'Applied', style: const TextStyle(fontSize: 12)),
-                  ),
                 ],
               ),
               if (dirty) ...[
