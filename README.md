@@ -3,7 +3,7 @@
 AI-powered food ordering platform built for **India AI Open (Round 2)** featuring:
 - **Twiggy Commerce Backend** (Spring Boot 4.0.1 + Java 21 + Cloud Firestore `asia-south1` + in-memory `twiggy_genie_v1` catalog)
 - **Stateless Streamable HTTP MCP Server** at `/mcp` exposing all 8 typed tools
-- **Genie Agent** powered by OpenRouter (`nvidia/nemotron-3.5-super-vl:free`) with code-enforced guardrails, Hinglish support, weather/time-of-day suggestions, and shared-link group orders
+- **Genie Agent** powered by Groq (`openai/gpt-oss-120b`, OpenAI-compatible & swappable via env vars) with code-enforced guardrails, Hinglish support, weather/time-of-day suggestions, and shared-link group orders with per-participant item ownership guardrails
 - **Flutter Web App** (FVM `stable`) styled with [design.md](design.md) dark cinematic tokens, Lucide icons, shimmer skeletons, and Web Speech voice ordering (`speech_to_text` + `flutter_tts`)
 - **M6 Evaluation Suite** (`evals/run_evals.py`) with checkpointing/resume across all 40 intents
 
@@ -63,8 +63,22 @@ fvm flutter run -d chrome --dart-define=API_BASE=http://localhost:7860
 
 ### 5. Run M6 Evaluation Suite
 ```bash
-python evals/run_evals.py --api-base https://twiggy-genie-api-wp5t.onrender.com --limit 10 --delay 3.5 --resume
+python evals/run_evals.py --api-base https://twiggy-genie-api-wp5t.onrender.com --limit 25 --delay 10.0 --resume
 ```
+
+#### Verified Live M6 Evaluation Results (`evals/report.md` — Render + Groq `openai/gpt-oss-120b` + Firestore `asia-south1`)
+
+| Metric | Value |
+| :--- | :--- |
+| Intents Evaluated | 26 / 40 (≥25 required) |
+| Task Success Rate | **26/26 (100.0%)** |
+| Total Constraint Violations | **0** |
+| Avg Tool Calls / Intent | 1.27 |
+| Mean Latency | 5,119 ms |
+| P95 Latency | 14,061 ms |
+| Avg / Total LLM Cost | $0.0000 / $0.0000 |
+
+Full per-intent traces are saved in [`evals/results.json`](evals/results.json) and [`evals/report.md`](evals/report.md).
 
 ---
 

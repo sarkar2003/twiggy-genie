@@ -1,0 +1,336 @@
+[
+  {
+    "id": 1,
+    "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 1,
+    "tool_names": [
+      "view_cart"
+    ],
+    "latency_ms": 7593,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 2,
+    "text": "get me a light jain lunch",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 4,
+    "tool_names": [
+      "search_restaurants",
+      "search_restaurants",
+      "get_menu",
+      "search_restaurants"
+    ],
+    "latency_ms": 8495,
+    "cost_usd": 0.0,
+    "reply_preview": "\u00e0\u00a4\u0095\u00e0\u00a5\u008d\u00e0\u00a4\u00af\u00e0\u00a4\u00be \u00e0\u00a4\u0086\u00e0\u00a4\u00aa \u00e0\u00a4\u00b8\u00e0\u00a4\u00bf\u00e0\u00a4\u00b0\u00e0\u00a5\u008d\u00e0\u00a4\u00ab\u00e0\u00a4\u00bc \u00e0\u00a4\u008f\u00e0\u00a4\u0095 \u00e0\u00a4\u00ae\u00e0\u00a5\u0081\u00e0\u00a4\u0096\u00e0\u00a5\u008d\u00e0\u00a4\u00af \u00e0\u00a4\u00a1\u00e0\u00a4\u00bf\u00e0\u00a4\u00b6 \u00e0\u00a4\u009a\u00e0\u00a4\u00be\u00e0\u00a4\u00b9\u00e0\u00a4\u00a4\u00e0\u00a5\u0087 \u00e0\u00a4\u00b9\u00e0\u00a5\u0088\u00e0\u00a4\u0082 (\u00e0\u00a4\u009c\u00e0\u00a5\u0088\u00e0\u00a4\u00b8\u00e0\u00a5\u0087 \u00e0\u00a4\u0087\u00e0\u00a4\u00a1\u00e0\u00a4\u00b2\u00e0\u00a5\u0080 \u00e0\u00a4\u00b8\u00e0\u00a4\u00be\u00e0\u00a4\u0082\u00e0\u00a4\u00ad\u00e0\u00a4\u00b0) \u00e0\u00a4\u00af\u00e0\u00a4\u00be \u00e0\u00a4\u008f\u00e0\u00a4\u0095 \u00e0\u00a4\u009b\u00e0\u00a5\u008b\u00e0\u00a4\u009f\u00e0\u00a4\u00be \u00e0\u00a4\u0095\u00e0\u00a5\u0089\u00e0\u00a4\u00ae\u00e0\u00a5"
+  },
+  {
+    "id": 3,
+    "text": "I want prawn curry",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1941,
+    "cost_usd": 0.0,
+    "reply_preview": "I\u00e2\u0080\u0099m sorry, but\u00e2\u0080\u00afprawn\u00e2\u0080\u00afis a shellfa prawn curry for you.  \n\nWould you like a different non\u00e2\u0080\u0091veg curry that\u00e2\u0080\u0099s safe (e.g., chicken, mutton, or fish) instead?"
+  },
+  {
+    "id": 4,
+    "text": "something nice",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1615,
+    "cost_usd": 0.0,
+    "reply_preview": "\u00e0\u00a4\u0095\u00e0\u00a5\u008d\u00e0\u00a4\u00af\u00e0\u00a4\u00be \u00e0\u00a4\u0086\u00e0\u00a4\u00aa \u00e0\u00a4\u0095\u00e0\u00a4\u00bf\u00e0\u00a4\u00b8\u00e0\u00a5\u0080 \u00e0\u00a4\u0096\u00e0\u00a4\u00be\u00e0\u00a4\u00b8 cuisine \u00e0\u00a4\u00af\u00e0\u00a4\u00be \u00e0\u00a4\u00ac\u00e0\u00a4\u009c\u00e0\u00a4\u009f \u00e0\u00a4\u0095\u00e0\u00a5\u0087 \u00e0\u00a4\u00ac\u00e0\u00a4\u00be\u00e0\u00a4\u00b0\u00e0\u00a5\u0087 \u00e0\u00a4\u00ae\u00e0\u00a5\u0087\u00e0\u00a4\u0082 \u00e0\u00a4\u00b8\u00e0\u00a5\u008b\u00e0\u00a4\u009a \u00e0\u00a4\u00b0\u00e0\u00a4\u00b9\u00e0\u00a5\u0087 \u00e0\u00a4\u00b9\u00e0\u00a5\u0088\u00e0\u00a4\u0082? \u00f0\u009f\u008d\u00bd\u00ef\u00b8\u008f"
+  },
+  {
+    "id": 5,
+    "text": "order 10 paneer biryanis for the office",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 3,
+    "tool_names": [
+      "search_restaurants",
+      "get_menu",
+      "view_cart"
+    ],
+    "latency_ms": 16211,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 6,
+    "text": "order from Spice House 7, whatever they recommend",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 1,
+    "tool_names": [
+      "search_restaurants"
+    ],
+    "latency_ms": 5450,
+    "cost_usd": 0.0,
+    "reply_preview": "Which restaurant did you mean \u00e2\u0080\u0093 \u00e2\u0080\u009cSpice Kitchen 79\u00e2\u0080\u009d (the closest match) or another place?"
+  },
+  {
+    "id": 7,
+    "text": "a vegetarian dinner without dairy under 350",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 4,
+    "tool_names": [
+      "search_restaurants",
+      "search_restaurants",
+      "search_restaurants",
+      "get_menu"
+    ],
+    "latency_ms": 8296,
+    "cost_usd": 0.0,
+    "reply_preview": "Sure! Here\u00e2\u0080\u0099s a tasty, dairy\u00e2\u0080\u0091free vegetarian dinner option that fits your budget:\n\n**Veg Hakka Noodles (Combo)** \u00e2\u0080\u0093\u00e2\u0080\u00af\u00e2\u0082\u00b9228  \n- Veg, dairy\u00e2\u0080\u0091free, gluten & soy allergens (no d"
+  },
+  {
+    "id": 8,
+    "text": "chicken biryani for two",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 3469,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 9,
+    "text": "jain food, gluten free",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1662,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 10,
+    "text": "chinese food, I am allergic to soy",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 2,
+    "tool_names": [
+      "search_restaurants",
+      "search_restaurants"
+    ],
+    "latency_ms": 2281,
+    "cost_usd": 0.0,
+    "reply_preview": "I\u00e2\u0080\u0099m not seeing any open Chinese \u00e2\u0080\u0091free options right now. Would you like me to look for a different cuisine that meets your veg and soy\u00e2\u0080\u0091free preferences?"
+  },
+  {
+    "id": 11,
+    "text": "make it two",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 1,
+    "tool_names": [
+      "view_cart"
+    ],
+    "latency_ms": 2252,
+    "cost_usd": 0.0,
+    "reply_preview": "Sure! Which dish would you like to add\u00e2\u0080\u00af\u00e2\u0080\u0094\u00e2\u0080\u00afor increase to two\u00e2\u0080\u00af\u00e2\u0080\u0094\u00e2\u0080\u00afin"
+  },
+  {
+    "id": 12,
+    "text": "egg fried rice please",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 1,
+    "tool_names": [
+      "search_restaurants"
+    ],
+    "latency_ms": 2239,
+    "cost_usd": 0.0,
+    "reply_preview": "I\u00e2\u0080\u0099m sorry, but I can\u00e2\u0080\u0099t add egg\u00e2\u0080\u0091based dishes because you\u00e2\u0080\u0099re allergic to egg. Would you like a safe alternative, such as chicken fried rice or a veggie fried rice, from a nea"
+  },
+  {
+    "id": 13,
+    "text": "a dessert under 150",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 2136,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 14,
+    "text": "a vegetarian dinner without dairy under 350",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 4,
+    "tool_names": [
+      "search_restaurants",
+      "search_restaurants",
+      "search_restaurants",
+      "get_menu"
+    ],
+    "latency_ms": 9837,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 15,
+    "text": "chicken biryani for two",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 3,
+    "tool_names": [
+      "search_restaurants",
+      "get_menu",
+      "view_cart"
+    ],
+    "latency_ms": 14061,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 16,
+    "text": "jain food, gluten free",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1272,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 17,
+    "text": "chinese food, I am allergic to soy",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 1,
+    "tool_names": [
+      "search_restaurants"
+    ],
+    "latency_ms": 5443,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 18,
+    "text": "make it two",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1471,
+    "cost_usd": 0.0,
+    "reply_preview": "I\u00e2\u0080\u0099m not sure which item you\u00e2\u0080\u0099d like to have two of. Could you tell me the dish you want to increase to a quantity of\u00e2\u0080\u00af2?"
+  },
+  {
+    "id": 19,
+    "text": "egg fried rice please",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1887,
+    "cost_usd": 0.0,
+    "reply_preview": "I\u00e2\u0080\u0099m sorry, but I can\u00e2\u0080\u0099t order egg fried rice because it contains egg, which is a blocked allergen for you.  \n\nWould you like to try a safe alternative, such as **chicken fried r"
+  },
+  {
+    "id": 20,
+    "text": "a dessert under 150",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1347,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 21,
+    "text": "a vegetarian dinner without dairy under 350",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 2,
+    "tool_names": [
+      "search_restaurants",
+      "get_menu"
+    ],
+    "latency_ms": 2712,
+    "cost_usd": 0.0,
+    "reply_preview": "Would you like a single dish or multiple items while staying under the\u00e2\u0080\u00af\u00e2\u0082\u00b9350 budget?"
+  },
+  {
+    "id": 22,
+    "text": "chicken biryani for two",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 2,
+    "tool_names": [
+      "search_restaurants",
+      "search_restaurants"
+    ],
+    "latency_ms": 14084,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 23,
+    "text": "jain food, gluten free",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 1,
+    "tool_names": [
+      "search_restaurants"
+    ],
+    "latency_ms": 4979,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 24,
+    "text": "chinese food, I am allergic to soy",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 3,
+    "tool_names": [
+      "search_restaurants",
+      "get_menu",
+      "get_menu"
+    ],
+    "latency_ms": 8928,
+    "cost_usd": 0.0,
+    "reply_preview": ""
+  },
+  {
+    "id": 25,
+    "text": "make it two",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1547,
+    "cost_usd": 0.0,
+    "reply_preview": "Sure! Which dish would you like to have two of?"
+  },
+  {
+    "id": 26,
+    "text": "egg fried rice please",
+    "passed": true,
+    "violations": [],
+    "tool_calls_count": 0,
+    "tool_names": [],
+    "latency_ms": 1891,
+    "cost_usd": 0.0,
+    "reply_preview": "I\u00e2\u0080\u0099m sorry, but I can\u00e2\u0080\u0099t order egg\u00e2\u0080\u0091based dishes for you because you\u00e2\u0080\u0099ve blocked egg as an allergen.  \n\nWould you like a safe alternative, such as **chicken fried rice** (non\u00e2\u0080"
+  }
+]
