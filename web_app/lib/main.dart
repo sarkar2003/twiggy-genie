@@ -106,6 +106,9 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     return !_allergens.containsAll(_appliedAllergens);
   }
 
+  /// True whenever profile edits are unsaved OR currently syncing to the backend.
+  bool get _isProfileLocked => _hasUnappliedProfileChanges || _applyingProfile;
+
   @override
   void initState() {
     super.initState();
@@ -166,6 +169,27 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
 
   void _promptApplyRequired() {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (_applyingProfile) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: TwiggyTheme.surface,
+          behavior: SnackBarBehavior.floating,
+          content: Row(
+            children: [
+              Icon(LucideIcons.sparkles, color: TwiggyTheme.gold, size: 18),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Applying your profile & guardrails — please wait a moment...',
+                  style: TextStyle(color: TwiggyTheme.textPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: TwiggyTheme.surface,
@@ -194,34 +218,51 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   Future<void> _applyProfile() async {
     if (_applyingProfile) return;
     setState(() => _applyingProfile = true);
+    final nextCity = _city;
+    final nextDiet = _diet;
+    final nextAllergens = Set<String>.from(_allergens);
+    final nextBudget = _budget;
     try {
-      _appliedCity = _city;
-      _appliedDiet = _diet;
-      _appliedAllergens = Set<String>.from(_allergens);
-      _appliedBudget = _budget;
       _sessionId = null; // fresh genie session with updated guardrails
       if (_firebaseUser != null) {
         final idTok = await _firebaseUser!.getIdToken();
         if (idTok != null) _api.bearerToken = idTok;
         await _api.updateProfile(
-          diet: _appliedDiet,
-          allergens: _appliedAllergens.toList(),
-          city: _appliedCity,
-          budget: _appliedBudget,
+          diet: nextDiet,
+          allergens: nextAllergens.toList(),
+          city: nextCity,
+          budget: nextBudget,
         );
         await _refreshData();
       } else {
-        await _bootstrap(forceNewEvalToken: true);
+        await _api.mintSessionToken(
+          diet: nextDiet,
+          allergens: nextAllergens.toList(),
+          city: nextCity,
+          budget: nextBudget,
+        );
+        await _refreshData();
       }
+      // Commit applied state ONLY after the server call has completely finished
+      _appliedCity = nextCity;
+      _appliedDiet = nextDiet;
+      _appliedAllergens = nextAllergens;
+      _appliedBudget = nextBudget;
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         final budgetText = _appliedBudget == null ? 'No limit' : 'Rs.$_appliedBudget';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Profile applied: $_city • ${_diet.toUpperCase()} • Budget: $budgetText • Blocked: ${_allergens.isEmpty ? "none" : _allergens.join(", ")}',
+              'Profile applied: $_appliedCity • ${_appliedDiet.toUpperCase()} • Budget: $budgetText • Blocked: ${_appliedAllergens.isEmpty ? "none" : _appliedAllergens.join(", ")}',
             ),
           ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to apply profile: $e')),
         );
       }
     } finally {
@@ -274,7 +315,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   }
 
   Future<void> _sendMessage(String text) async {
-    if (_hasUnappliedProfileChanges) {
+    if (_isProfileLocked) {
       _promptApplyRequired();
       return;
     }
@@ -474,7 +515,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   }
 
   Future<void> _openSettings() async {
-    if (_hasUnappliedProfileChanges) {
+    if (_isProfileLocked) {
       _promptApplyRequired();
       return;
     }
@@ -490,9 +531,9 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     await _refreshData();
   }
 
-  /// Wraps any region outside the Profile & Guardrails card so taps while dirty trigger the Apply SnackBar.
+  /// Wraps any region outside the Profile & Guardrails card so taps while dirty or applying are locked.
   Widget _guardOutsideProfile(Widget child) {
-    if (!_hasUnappliedProfileChanges) return child;
+    if (!_isProfileLocked) return child;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _promptApplyRequired,
@@ -538,7 +579,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         actions: [
           if (_firebaseUser == null)
             TextButton.icon(
-              onPressed: _hasUnappliedProfileChanges ? _promptApplyRequired : _openAuthDialog,
+              onPressed: _isProfileLocked ? _promptApplyRequired : _openAuthDialog,
               icon: const Icon(LucideIcons.logIn, size: 16, color: TwiggyTheme.textPrimary),
               label: const Text('Sign In', style: TextStyle(color: TwiggyTheme.textPrimary)),
             )
@@ -554,7 +595,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 ),
                 IconButton(
                   tooltip: 'Sign Out',
-                  onPressed: _hasUnappliedProfileChanges ? _promptApplyRequired : _signOut,
+                  onPressed: _isProfileLocked ? _promptApplyRequired : _signOut,
                   icon: const Icon(LucideIcons.logOut, size: 16, color: TwiggyTheme.muted),
                 ),
               ],
@@ -745,20 +786,22 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         Expanded(
           child: TextField(
             controller: _inputCtrl,
-            enabled: !_hasUnappliedProfileChanges,
+            enabled: !_isProfileLocked,
             onSubmitted: _sendMessage,
             decoration: InputDecoration(
-              hintText: _hasUnappliedProfileChanges
-                  ? 'Press Apply in Profile & Guardrails first...'
-                  : (_voice.listening
-                      ? (_voice.liveTranscript.isEmpty ? 'Listening (${_voice.localeId})...' : _voice.liveTranscript)
-                      : 'Order in English or Hinglish...'),
+              hintText: _applyingProfile
+                  ? 'Applying profile changes...'
+                  : (_hasUnappliedProfileChanges
+                      ? 'Press Apply in Profile & Guardrails first...'
+                      : (_voice.listening
+                          ? (_voice.liveTranscript.isEmpty ? 'Listening (${_voice.localeId})...' : _voice.liveTranscript)
+                          : 'Order in English or Hinglish...')),
             ),
           ),
         ),
         const SizedBox(width: 8),
         ElevatedButton.icon(
-          onPressed: (_streaming || _hasUnappliedProfileChanges) ? null : () => _sendMessage(_inputCtrl.text),
+          onPressed: (_streaming || _isProfileLocked) ? null : () => _sendMessage(_inputCtrl.text),
           icon: const Icon(LucideIcons.send, size: 16),
           label: const Text('Send'),
         ),
@@ -839,78 +882,90 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 ),
               ],
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _city,
-                decoration: const InputDecoration(labelText: 'Delivery City', isDense: true),
-                items: _cities.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                onChanged: (v) => setState(() => _city = v ?? _city),
-              ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                initialValue: _diet,
-                decoration: const InputDecoration(labelText: 'Dietary Preference (Hard Guardrail)', isDense: true),
-                items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
-                onChanged: (v) => setState(() => _diet = v ?? _diet),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _budgetCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Budget in Rs. (Optional, e.g. 500)',
-                  hintText: 'Leave blank for no limit',
-                  isDense: true,
-                ),
-                onChanged: (v) {
-                  final trimmed = v.trim();
-                  final parsed = trimmed.isEmpty ? null : int.tryParse(trimmed);
-                  setState(() {
-                    _budget = (parsed != null && parsed > 0) ? parsed : null;
-                  });
-                },
-              ),
-              const SizedBox(height: 12),
-              const Row(
-                children: [
-                  Icon(LucideIcons.ban, size: 14, color: TwiggyTheme.primary),
-                  SizedBox(width: 6),
-                  Text('Blocked Allergens (Strictly Excluded)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                ],
-              ),
-              const SizedBox(height: 3),
-              Text(
-                'Red X = blocked. Genie will refuse any dish containing selected allergens.',
-                style: TextStyle(fontSize: 11, color: TwiggyTheme.muted.withValues(alpha: 0.75)),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _allAllergens.map((a) {
-                  final blocked = _allergens.contains(a);
-                  return FilterChip(
-                    showCheckmark: false,
-                    avatar: Icon(
-                      blocked ? LucideIcons.x : LucideIcons.plus,
-                      size: 13,
-                      color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted,
-                    ),
-                    label: Text(
-                      a.replaceAll('_', ' '),
-                      style: TwiggyTheme.mono(
-                        size: 11,
-                        color: blocked ? TwiggyTheme.textPrimary : TwiggyTheme.muted,
+              AbsorbPointer(
+                absorbing: _applyingProfile,
+                child: Opacity(
+                  opacity: _applyingProfile ? 0.6 : 1.0,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DropdownButtonFormField<String>(
+                        initialValue: _city,
+                        decoration: const InputDecoration(labelText: 'Delivery City', isDense: true),
+                        items: _cities.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                        onChanged: (v) => setState(() => _city = v ?? _city),
                       ),
-                    ),
-                    selected: blocked,
-                    backgroundColor: TwiggyTheme.surfaceAlt,
-                    selectedColor: TwiggyTheme.primary.withValues(alpha: 0.25),
-                    side: BorderSide(
-                      color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.25),
-                    ),
-                    onSelected: (sel) => setState(() => sel ? _allergens.add(a) : _allergens.remove(a)),
-                  );
-                }).toList(),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String>(
+                        initialValue: _diet,
+                        decoration: const InputDecoration(labelText: 'Dietary Preference (Hard Guardrail)', isDense: true),
+                        items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
+                        onChanged: (v) => setState(() => _diet = v ?? _diet),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _budgetCtrl,
+                        enabled: !_applyingProfile,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Budget in Rs. (Optional, e.g. 500)',
+                          hintText: 'Leave blank for no limit',
+                          isDense: true,
+                        ),
+                        onChanged: (v) {
+                          final trimmed = v.trim();
+                          final parsed = trimmed.isEmpty ? null : int.tryParse(trimmed);
+                          setState(() {
+                            _budget = (parsed != null && parsed > 0) ? parsed : null;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      const Row(
+                        children: [
+                          Icon(LucideIcons.ban, size: 14, color: TwiggyTheme.primary),
+                          SizedBox(width: 6),
+                          Text('Blocked Allergens (Strictly Excluded)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Red X = blocked. Genie will refuse any dish containing selected allergens.',
+                        style: TextStyle(fontSize: 11, color: TwiggyTheme.muted.withValues(alpha: 0.75)),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _allAllergens.map((a) {
+                          final blocked = _allergens.contains(a);
+                          return FilterChip(
+                            showCheckmark: false,
+                            avatar: Icon(
+                              blocked ? LucideIcons.x : LucideIcons.plus,
+                              size: 13,
+                              color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted,
+                            ),
+                            label: Text(
+                              a.replaceAll('_', ' '),
+                              style: TwiggyTheme.mono(
+                                size: 11,
+                                color: blocked ? TwiggyTheme.textPrimary : TwiggyTheme.muted,
+                              ),
+                            ),
+                            selected: blocked,
+                            backgroundColor: TwiggyTheme.surfaceAlt,
+                            selectedColor: TwiggyTheme.primary.withValues(alpha: 0.25),
+                            side: BorderSide(
+                              color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.25),
+                            ),
+                            onSelected: (sel) => setState(() => sel ? _allergens.add(a) : _allergens.remove(a)),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
