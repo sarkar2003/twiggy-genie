@@ -89,15 +89,18 @@ public class GenieOrchestrator {
                     break;
                 }
 
-                // Record assistant tool_calls message
+                // Record assistant tool_calls message (preserving extra_content/thought_signature for Gemini 3+)
                 List<Map<String, Object>> rawCalls = resp.toolCalls().stream().map(tc -> {
                     String argsJson;
                     try { argsJson = mapper.writeValueAsString(tc.arguments()); } catch (Exception e) { argsJson = "{}"; }
-                    return Map.<String, Object>of(
-                            "id", tc.id(),
-                            "type", "function",
-                            "function", Map.of("name", tc.name(), "arguments", argsJson)
-                    );
+                    Map<String, Object> callObj = new LinkedHashMap<>();
+                    callObj.put("id", tc.id());
+                    callObj.put("type", "function");
+                    callObj.put("function", Map.of("name", tc.name(), "arguments", argsJson));
+                    if (tc.extraContent() != null) {
+                        callObj.put("extra_content", tc.extraContent());
+                    }
+                    return callObj;
                 }).toList();
                 Map<String, Object> assistantMsg = new LinkedHashMap<>();
                 assistantMsg.put("role", "assistant");
