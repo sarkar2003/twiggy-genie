@@ -37,8 +37,9 @@ public class OpenRouterClient {
             @Value("${twiggy.llm.openrouter-model:nvidia/nemotron-3.5-super-vl:free}") String orModel,
             @Value("${twiggy.llm.openrouter-base-url:https://openrouter.ai/api/v1}") String orUrl
     ) {
-        addIfConfigured("Gemini", geminiKey, geminiModel, geminiUrl);
+        // Fast 243ms Groq primary -> High-quota Gemini 3.5 Flash automatic failover -> OpenRouter tertiary failover
         addIfConfigured("Groq", groqKey, groqModel, groqUrl);
+        addIfConfigured("Gemini", geminiKey, geminiModel, geminiUrl);
         addIfConfigured("OpenRouter", orKey, orModel, orUrl);
         log.info("Configured LLM failover chain: {}", providers.stream().map(p -> p.name() + "(" + p.model() + ")").toList());
     }
