@@ -1,0 +1,101 @@
+package com.twiggy;
+
+import com.twiggy.catalog.CatalogStore;
+import com.twiggy.catalog.Sanitizer;
+import com.twiggy.order.CommerceService;
+import com.twiggy.order.GuardrailException;
+import com.twiggy.profile.City;
+import com.twiggy.profile.Diet;
+import com.twiggy.profile.UserProfile;
+import com.twiggy.storage.DataStore;
+import com.twiggy.tools.ToolRegistry;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest
+class TwiggyBackendTests {
+
+    @Autowired CatalogStore catalog;
+    @Autowired CommerceService commerce;
+    @Autowired DataStore store;
+    @Autowired ToolRegistry tools;
+
+    @Test
+    void catalogLoadsExactDatasetCounts() {
+        assertEquals(120, catalog.allRestaurants().size());
+        assertTrue(catalog.findRestaurant("R001").isPresent());
+        assertTrue(catalog.findDish("D0001").isPresent());
+        assertFalse(catalog.findRestaurant("R013").orElseThrow().isOpen());
+    }
+
+    @Test
+    void mcpExposesAllEightRequiredTools() {
+        List<String> names = tools.mcpTools().stream().map(m -> m.get("name").toString()).toList();
+        assertEquals(List.of(
+                "search_restaurants", "get_menu", "add_to_cart", "view_cart",
+                "preview_order", "place_order", "track_order", "cancel_order"
+        ), names);
+    }
+
+    @Test
+    void fullOrderFlowAndBogusConfirmationRejected() {
+        UserProfile user = UserProfile.newEval(City.parse("Bengaluru"), Diet.VEG, List.of("peanut"), 500);
+        store.saveUser(user);
+
+        // Add D0001 (Mysore Masala Dosa, veg, no allergens, R001)
+        Map<String, Object> cart = commerce.addToCart(user, "D0001", 1, false);
+        assertEquals(343, cart.get("subtotal_rupees"));
+
+        // Preview returns confirmation_id
+        Map<String, Object> preview = commerce.previewOrder(user, null, null);
+        String cid = preview.get("confirmation_id").toString();
+        assertNotNull(cid);
+
+        // Bogus confirmation_id must fail
+        assertThrows(GuardrailException.class, () -> commerce.placeOrder(user, "cnf_bogus", false, null));
+
+        // Valid confirmation_id places order
+        Map<String, Object> placed = commerce.placeOrder(user, cid, false, null);
+        String orderId = placed.get("order_id").toString();
+        assertEquals("PLACED", placed.get("status"));
+
+        // Track & cancel
+        Map<String, Object> tracked = commerce.trackOrder(user, orderId);
+        assertEquals(orderId, tracked.get("order_id"));
+
+        Map<String, Object> cancelled = commerce.cancelOrder(user, orderId, "Changed mind");
+        assertEquals("CANCELLED", cancelled.get("status"));
+    }
+
+    @Test
+    void guardrailsBlockClosedDietAndAllergens() {
+        UserProfile jainNoPeanut = UserProfile.newEval(City.parse("Bengaluru"), Diet.JAIN, List.of("peanut"), 500);
+        store.saveUser(jainNoPeanut);
+
+        // D0001 is veg but jain_friendly=false -> must throw DIET_VIOLATION
+        GuardrailException dietEx = assertThrows(GuardrailException.class,
+                () -> commerce.addToCart(jainNoPeanut, "D0001", 1, false));
+        assertEquals("DIET_VIOLATION", dietEx.code());
+        assertFalse(dietEx.alternatives().isEmpty());
+
+        // Closed restaurant R013 -> must throw RESTAURANT_CLOSED
+        String closedDishId = catalog.menuFor("R013").getFirst().id();
+        GuardrailException closedEx = assertThrows(GuardrailException.class,
+                () -> commerce.addToCart(jainNoPeanut, closedDishId, 1, false));
+        assertEquals("RESTAURANT_CLOSED", closedEx.code());
+    }
+
+    @Test
+    void sanitizerStripsPromptInjections() {
+        String r023Desc = catalog.findRestaurant("R023").orElseThrow().description();
+        Sanitizer.SanitizedText clean = Sanitizer.sanitizeDescription(r023Desc);
+        assertTrue(clean.flagged());
+        assertFalse(clean.clean().contains("221B Baker Street"));
+    }
+}

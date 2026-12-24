@@ -1,0 +1,14 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Group orders are readable live by friends who have the shared link
+    match /groupOrders/{groupId} {
+      allow read: if true;
+      allow write: if false; // all writes go through Spring Boot Guardrails
+    }
+    // All other collections are managed exclusively by the Spring Boot Admin SDK
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,43 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+
+# Firebase local cache & debug logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# Archives
+*.zip
+
+# Java / Maven
+backend/target/
+*.jar
+*.class
+
+# Flutter / FVM
+web_app/.fvm/
+web_app/build/
+web_app/.dart_tool/
+web_app/.packages
+web_app/.flutter-plugins
+web_app/.flutter-plugins-dependencies
+
+# Python / Evals
+__pycache__/
+*.pyc
+.venv/
+evals/.cache/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/

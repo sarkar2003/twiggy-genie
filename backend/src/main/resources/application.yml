@@ -1,0 +1,18 @@
+server:
+  port: ${PORT:7860}
+
+spring:
+  application:
+    name: twiggy-genie
+
+twiggy:
+  jwt-secret: ${APP_JWT_SECRET:twiggy-genie-local-dev-secret-key-change-in-prod-32bytes!}
+  sim-step-seconds: ${SIM_STEP_SECONDS:15}
+  firebase:
+    service-account-json: ${FIREBASE_SERVICE_ACCOUNT_JSON:}
+    service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
+    project-id: ${FIREBASE_PROJECT_ID:twiggy-genie-b0d39}
+  openrouter:
+    api-key: ${OPENROUTER_API_KEY:}
+    model: ${OPENROUTER_MODEL:nvidia/nemotron-3.5-super-vl:free}
+    base-url: https://openrouter.ai/api/v1
