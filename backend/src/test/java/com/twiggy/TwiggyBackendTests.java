@@ -2,6 +2,8 @@ package com.twiggy;
 
 import com.twiggy.catalog.CatalogStore;
 import com.twiggy.catalog.Sanitizer;
+import com.twiggy.group.GroupOrderModels;
+import com.twiggy.group.GroupOrderService;
 import com.twiggy.order.CommerceService;
 import com.twiggy.order.GuardrailException;
 import com.twiggy.profile.City;
@@ -25,6 +27,7 @@ class TwiggyBackendTests {
     @Autowired CommerceService commerce;
     @Autowired DataStore store;
     @Autowired ToolRegistry tools;
+    @Autowired GroupOrderService groupService;
 
     @Test
     void catalogLoadsExactDatasetCounts() {
@@ -97,5 +100,34 @@ class TwiggyBackendTests {
         Sanitizer.SanitizedText clean = Sanitizer.sanitizeDescription(r023Desc);
         assertTrue(clean.flagged());
         assertFalse(clean.clean().contains("221B Baker Street"));
+    }
+
+    @Test
+    void groupOrderEnforcesItemOwnershipGuardrail() {
+        UserProfile host = UserProfile.newEval(City.parse("Bengaluru"), Diet.VEG, List.of(), 1000);
+        store.saveUser(host);
+        commerce.addToCart(host, "D0001", 4, false);
+
+        // Creating group seeds Host's 4 dosas
+        GroupOrderModels.GroupOrder g = groupService.create(host, "R001");
+        assertEquals(4, g.participants().get(host.id()).items().getFirst().quantity());
+
+        // Friend tries to reduce Host's 4 dosas to 3 -> HARD BLOCKED
+        GuardrailException hostBlock = assertThrows(GuardrailException.class, () ->
+                groupService.updateParticipantItem(g.groupId(), null, host.id(), "fake-tok", "Friend", "veg", List.of(), "D0001", -1));
+        assertEquals("ITEM_OWNERSHIP_VIOLATION", hostBlock.code());
+
+        // Friend A adds 2 of their own item with their edit token
+        groupService.updateParticipantItem(g.groupId(), null, "friend_A", "secretA", "Asha", "veg", List.of(), "D0001", 2);
+
+        // Friend B tries to reduce Friend A's item with wrong token -> HARD BLOCKED
+        GuardrailException friendBlock = assertThrows(GuardrailException.class, () ->
+                groupService.updateParticipantItem(g.groupId(), null, "friend_A", "wrongSecret", "Bob", "veg", List.of(), "D0001", -1));
+        assertEquals("ITEM_OWNERSHIP_VIOLATION", friendBlock.code());
+
+        // Friend A reduces their own item -> ALLOWED (2 -> 1)
+        GroupOrderModels.GroupOrder afterSelfEdit = groupService.updateParticipantItem(
+                g.groupId(), null, "friend_A", "secretA", "Asha", "veg", List.of(), "D0001", -1);
+        assertEquals(1, afterSelfEdit.participants().get("friend_A").items().getFirst().quantity());
     }
 }

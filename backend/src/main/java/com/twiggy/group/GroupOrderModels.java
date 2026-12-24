@@ -1,5 +1,6 @@
 package com.twiggy.group;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.twiggy.order.CartModels;
 import java.time.Instant;
 import java.util.List;
@@ -17,8 +18,16 @@ public final class GroupOrderModels {
             String name,
             String diet,
             List<String> allergens,
-            List<CartModels.CartItem> items
-    ) {}
+            List<CartModels.CartItem> items,
+            @JsonIgnore String ownerSecretHash
+    ) {
+        public ParticipantEntry(
+                String participantId, String name, String diet,
+                List<String> allergens, List<CartModels.CartItem> items
+        ) {
+            this(participantId, name, diet, allergens, items, null);
+        }
+    }
 
     public record GroupOrder(
             String groupId,

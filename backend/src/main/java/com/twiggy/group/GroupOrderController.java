@@ -29,9 +29,13 @@ public class GroupOrderController {
     public record CreateGroupRequest(String restaurant_id) {}
 
     public record AddGroupItemRequest(
-            String participant_id, String participant_name,
-            String diet, List<String> allergens,
-            String dish_id, Integer quantity
+            String participant_id,
+            String edit_token,
+            String participant_name,
+            String diet,
+            List<String> allergens,
+            String dish_id,
+            Integer quantity
     ) {}
 
     @PostMapping
@@ -57,11 +61,27 @@ public class GroupOrderController {
         );
     }
 
+    /** Public endpoint for friends (cannot modify Host items or another friend's items). */
     @PostMapping("/{groupId}/public")
     public GroupOrderModels.GroupOrder addItemPublic(@PathVariable String groupId, @RequestBody AddGroupItemRequest req) {
-        return groupService.addItem(
-                groupId, req.participant_id(), req.participant_name(),
+        return groupService.updateParticipantItem(
+                groupId, null, req.participant_id(), req.edit_token(), req.participant_name(),
                 req.diet(), req.allergens(), req.dish_id(), req.quantity() == null ? 1 : req.quantity()
+        );
+    }
+
+    /** Authenticated endpoint allowing the Host (or signed-in user) to modify their own items. */
+    @PostMapping("/{groupId}/items")
+    public GroupOrderModels.GroupOrder updateItemAuthenticated(
+            Authentication auth, @PathVariable String groupId, @RequestBody AddGroupItemRequest req
+    ) {
+        UserProfile user = (UserProfile) auth.getPrincipal();
+        return groupService.updateParticipantItem(
+                groupId, user.id(), req.participant_id() != null ? req.participant_id() : user.id(),
+                req.edit_token(), req.participant_name() != null ? req.participant_name() : user.name() + " (Host)",
+                req.diet() != null ? req.diet() : user.diet().code(),
+                req.allergens() != null ? req.allergens() : user.allergens(),
+                req.dish_id(), req.quantity() == null ? 1 : req.quantity()
         );
     }
 

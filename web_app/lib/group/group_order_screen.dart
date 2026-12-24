@@ -30,6 +30,8 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
 
   final TwiggyApiClient _friendApi = TwiggyApiClient();
   final String _participantId = 'p_${DateTime.now().millisecondsSinceEpoch % 100000}';
+  final String _editToken = 'tok_${DateTime.now().microsecondsSinceEpoch}';
+  String? _authenticatedUid;
   Timer? _syncTimer;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _fsSub;
   Map<String, dynamic>? _liveGroupData;
@@ -62,9 +64,31 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   @override
   void initState() {
     super.initState();
+    _detectAuthenticatedUser();
     _loadGroupAndMenu();
     _startLiveBasketSync();
   }
+
+  Future<void> _detectAuthenticatedUser() async {
+    if (widget.api.bearerToken == null) return;
+    try {
+      final res = await http.get(
+        Uri.parse('${widget.api.baseUrl}/api/profile'),
+        headers: {'Authorization': 'Bearer ${widget.api.bearerToken}'},
+      ).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200 && mounted) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        setState(() => _authenticatedUid = data['id']?.toString());
+      }
+    } catch (_) {}
+  }
+
+  bool get _isHost =>
+      _authenticatedUid != null &&
+      _liveGroupData != null &&
+      _liveGroupData!['hostUid']?.toString() == _authenticatedUid;
+
+  String get _myEffectiveParticipantId => _isHost ? _authenticatedUid! : _participantId;
 
   @override
   void dispose() {
@@ -187,7 +211,7 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
     return dishAllergens.intersection(_allergens).isEmpty;
   }
 
-  Future<void> _addDishToGroup(Map<String, dynamic> dish) async {
+  Future<void> _addDishToGroup(Map<String, dynamic> dish, {int delta = 1}) async {
     final dishId = dish['id'].toString();
     if (_addingDishId != null) return;
     setState(() {
@@ -196,17 +220,27 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
       _statusIsError = false;
     });
     try {
+      final uri = _isHost
+          ? Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/items')
+          : Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/public');
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        if (_isHost && widget.api.bearerToken != null) 'Authorization': 'Bearer ${widget.api.bearerToken}',
+      };
       final res = await http
           .post(
-            Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/public'),
-            headers: {'Content-Type': 'application/json'},
+            uri,
+            headers: headers,
             body: jsonEncode({
-              'participant_id': _participantId,
-              'participant_name': _nameCtrl.text.trim().isEmpty ? 'Friend' : _nameCtrl.text.trim(),
+              'participant_id': _myEffectiveParticipantId,
+              'edit_token': _editToken,
+              'participant_name': _isHost
+                  ? '${_nameCtrl.text.trim().isEmpty ? "Host" : _nameCtrl.text.trim()} (Host)'
+                  : (_nameCtrl.text.trim().isEmpty ? 'Friend' : _nameCtrl.text.trim()),
               'diet': _diet,
               'allergens': _allergens.toList(),
               'dish_id': dishId,
-              'quantity': 1,
+              'quantity': delta,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -225,21 +259,23 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
         setState(() {
           _liveGroupData = updatedGroup;
           _loadingBasket = false;
-          _statusMsg = 'Added ${dish['name']} (Rs.${dish['price']}) to the live group basket.';
+          _statusMsg = delta > 0
+              ? 'Added ${dish['name']} to your group basket.'
+              : 'Updated ${dish['name']} quantity in your group basket.';
           _statusIsError = false;
         });
       }
     } on TimeoutException {
       if (mounted) {
         setState(() {
-          _statusMsg = 'Adding dish timed out after 15s. Please try again.';
+          _statusMsg = 'Request timed out after 15s. Please try again.';
           _statusIsError = true;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _statusMsg = 'Error adding dish: $e';
+          _statusMsg = 'Error updating item: $e';
           _statusIsError = true;
         });
       }
@@ -267,6 +303,7 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
     final scopedPrompt =
         '[Group Order at $restLabel in $_city] '
         'Only recommend safe dishes from restaurant $_restaurantId for my diet ($_diet) and blocked allergens (${_allergens.isEmpty ? "none" : _allergens.join(", ")}). '
+        'OWNERSHIP GUARDRAIL: Only the person who added an item can increase, reduce, or remove it — if the user asks to change or reduce another participant\'s or the Host\'s items, politely refuse and explain this guardrail. '
         'User asks: $trimmed';
 
     String reply = '';
@@ -669,16 +706,81 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
             if (participants.isEmpty)
               const Text('No dishes added yet. Friends can add any dish from the menu!', style: TextStyle(color: TwiggyTheme.muted, fontSize: 13))
             else
-              ...participants.values.map((raw) {
-                final p = raw as Map<String, dynamic>;
+              ...participants.entries.map((entry) {
+                final pid = entry.key;
+                final p = entry.value as Map<String, dynamic>;
+                final isMine = pid == _myEffectiveParticipantId;
                 final items = (p['items'] as List<dynamic>?) ?? [];
-                return ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${p['name']} (${p['diet']})', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    items.map((i) => '${i['dishName']} x${i['quantity']} (Rs.${i['unitPrice']})').join(', '),
-                    style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: TwiggyTheme.surfaceAlt,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: (isMine ? TwiggyTheme.gold : TwiggyTheme.muted).withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text('${p['name']} (${p['diet']})', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                          const Spacer(),
+                          if (isMine)
+                            Text('Your items', style: TwiggyTheme.mono(size: 10, color: TwiggyTheme.gold))
+                          else
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(LucideIcons.lock, size: 11, color: TwiggyTheme.muted),
+                                const SizedBox(width: 4),
+                                Text('Owner only', style: TwiggyTheme.mono(size: 10, color: TwiggyTheme.muted)),
+                              ],
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      for (final rawItem in items)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${rawItem['dishName']} x${rawItem['quantity']} (Rs.${rawItem['unitPrice']})',
+                                  style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.textPrimary),
+                                ),
+                              ),
+                              if (isMine) ...[
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Reduce quantity',
+                                  onPressed: _addingDishId != null
+                                      ? null
+                                      : () => _addDishToGroup(
+                                            {'id': rawItem['dishId'], 'name': rawItem['dishName'], 'price': rawItem['unitPrice']},
+                                            delta: -1,
+                                          ),
+                                  icon: const Icon(LucideIcons.minus, size: 14, color: TwiggyTheme.primary),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Increase quantity',
+                                  onPressed: _addingDishId != null
+                                      ? null
+                                      : () => _addDishToGroup(
+                                            {'id': rawItem['dishId'], 'name': rawItem['dishName'], 'price': rawItem['unitPrice']},
+                                            delta: 1,
+                                          ),
+                                  icon: const Icon(LucideIcons.plus, size: 14, color: TwiggyTheme.gold),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 );
               }),

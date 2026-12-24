@@ -13,6 +13,8 @@ import com.twiggy.profile.UserProfile;
 import com.twiggy.storage.DataStore;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
 
@@ -32,7 +34,6 @@ public class GroupOrderService {
 
     public GroupOrderModels.GroupOrder create(UserProfile host, String restaurantId) {
         CartModels.Cart hostCart = store.getCart(host.id());
-        // Prefer host's active cart restaurant if restaurantId is blank
         String targetRestId = (restaurantId != null && !restaurantId.isBlank())
                 ? restaurantId
                 : (hostCart.restaurantId() != null ? hostCart.restaurantId() : "R001");
@@ -43,12 +44,13 @@ public class GroupOrderService {
             throw new GuardrailException("RESTAURANT_CLOSED", "Cannot start a group order for closed restaurant " + r.name(), List.of());
         }
 
-        // Seed the group with the host's existing cart items from this restaurant (without clearing host's cart!)
+        // Seed the group with the host's existing cart items (owned strictly by hostUid)
         Map<String, GroupOrderModels.ParticipantEntry> participants = new LinkedHashMap<>();
         if (hostCart.restaurantId() != null && hostCart.restaurantId().equals(r.id()) && !hostCart.items().isEmpty()) {
             String hostLabel = (host.name() == null || host.name().isBlank() ? "Host" : host.name()) + " (Host)";
             participants.put(host.id(), new GroupOrderModels.ParticipantEntry(
-                    host.id(), hostLabel, host.diet().code(), host.allergens(), List.copyOf(hostCart.items())
+                    host.id(), hostLabel, host.diet().code(), host.allergens(),
+                    List.copyOf(hostCart.items()), sha256("HOST:" + host.id())
             ));
         }
 
@@ -66,9 +68,21 @@ public class GroupOrderService {
                 .orElseThrow(() -> new IllegalArgumentException("Group order not found: " + groupId));
     }
 
-    public GroupOrderModels.GroupOrder addItem(
-            String groupId, String participantId, String participantName,
-            String dietRaw, List<String> allergensRaw, String dishId, int deltaQuantity
+    /**
+     * Enforces per-participant item ownership:
+     * - Host items (participantId == group.hostUid) can ONLY be modified by the authenticated Host.
+     * - Friend items can ONLY be modified by the caller presenting that friend's matching editToken.
+     */
+    public GroupOrderModels.GroupOrder updateParticipantItem(
+            String groupId,
+            String authenticatedUid,
+            String participantId,
+            String editToken,
+            String participantName,
+            String dietRaw,
+            List<String> allergensRaw,
+            String dishId,
+            int deltaQuantity
     ) {
         GroupOrderModels.GroupOrder g = get(groupId);
         if (g.status() != GroupOrderModels.GroupStatus.OPEN) {
@@ -81,6 +95,37 @@ public class GroupOrderService {
             throw new GuardrailException("WRONG_RESTAURANT", "Dish must belong to " + g.restaurantName(), List.of());
         }
 
+        String pid = (participantId == null || participantId.isBlank())
+                ? (authenticatedUid != null ? authenticatedUid : "p_" + UUID.randomUUID().toString().substring(0, 6))
+                : participantId;
+
+        // Hard Guardrail 1: Protect Host's items from any non-Host modification
+        if (pid.equals(g.hostUid()) && !Objects.equals(authenticatedUid, g.hostUid())) {
+            throw new GuardrailException(
+                    "ITEM_OWNERSHIP_VIOLATION",
+                    "Only the host who added these items can increase, reduce, or remove them.",
+                    List.of()
+            );
+        }
+
+        Map<String, GroupOrderModels.ParticipantEntry> participants = new LinkedHashMap<>(g.participants());
+        GroupOrderModels.ParticipantEntry existing = participants.get(pid);
+
+        String callerHash = pid.equals(g.hostUid())
+                ? sha256("HOST:" + g.hostUid())
+                : (editToken == null || editToken.isBlank() ? null : sha256(pid + ":" + editToken));
+
+        // Hard Guardrail 2: Protect existing friend's items from any other caller
+        if (existing != null && existing.ownerSecretHash() != null) {
+            if (callerHash == null || !existing.ownerSecretHash().equals(callerHash)) {
+                throw new GuardrailException(
+                        "ITEM_OWNERSHIP_VIOLATION",
+                        "Only " + existing.name() + " (the person who added this item) can change its quantity.",
+                        List.of()
+                );
+            }
+        }
+
         Diet diet = Diet.parse(dietRaw);
         List<String> allergens = Allergen.normalizeAll(allergensRaw);
         UserProfile participantProfile = UserProfile.ephemeral(g.city(), diet, allergens);
@@ -88,12 +133,7 @@ public class GroupOrderService {
             guardrails.validateDish(participantProfile, r, d);
         }
 
-        Map<String, GroupOrderModels.ParticipantEntry> participants = new LinkedHashMap<>(g.participants());
-        String pid = (participantId == null || participantId.isBlank())
-                ? "p_" + UUID.randomUUID().toString().substring(0, 6) : participantId;
-        GroupOrderModels.ParticipantEntry existing = participants.get(pid);
         List<CartModels.CartItem> items = existing == null ? new ArrayList<>() : new ArrayList<>(existing.items());
-
         int prevQty = 0;
         for (CartModels.CartItem it : items) {
             if (it.dishId().equals(dishId)) {
@@ -110,9 +150,14 @@ public class GroupOrderService {
         if (items.isEmpty()) {
             participants.remove(pid);
         } else {
+            String secretToStore = existing != null && existing.ownerSecretHash() != null
+                    ? existing.ownerSecretHash()
+                    : callerHash;
+            String displayName = participantName == null || participantName.isBlank()
+                    ? (existing != null ? existing.name() : "Friend")
+                    : participantName;
             participants.put(pid, new GroupOrderModels.ParticipantEntry(
-                    pid, participantName == null || participantName.isBlank() ? "Friend" : participantName,
-                    diet.code(), allergens, List.copyOf(items)
+                    pid, displayName, diet.code(), allergens, List.copyOf(items), secretToStore
             ));
         }
 
@@ -153,5 +198,17 @@ public class GroupOrderService {
         );
         store.saveGroupOrder(locked);
         return commerce.previewOrder(host, null, null);
+    }
+
+    private static String sha256(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : hash) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(input.hashCode());
+        }
     }
 }
