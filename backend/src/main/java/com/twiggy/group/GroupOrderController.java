@@ -1,5 +1,6 @@
 package com.twiggy.group;
 
+import com.twiggy.catalog.CatalogStore;
 import com.twiggy.order.GuardrailException;
 import com.twiggy.profile.UserProfile;
 import org.springframework.http.ResponseEntity;
@@ -13,9 +14,11 @@ import java.util.Map;
 @RequestMapping("/api/groups")
 public class GroupOrderController {
     private final GroupOrderService groupService;
+    private final CatalogStore catalog;
 
-    public GroupOrderController(GroupOrderService groupService) {
+    public GroupOrderController(GroupOrderService groupService, CatalogStore catalog) {
         this.groupService = groupService;
+        this.catalog = catalog;
     }
 
     @ExceptionHandler(GuardrailException.class)
@@ -40,6 +43,18 @@ public class GroupOrderController {
     @GetMapping("/{groupId}/public")
     public GroupOrderModels.GroupOrder getPublic(@PathVariable String groupId) {
         return groupService.get(groupId);
+    }
+
+    @GetMapping("/{groupId}/menu/public")
+    public Map<String, Object> getGroupMenuPublic(@PathVariable String groupId) {
+        GroupOrderModels.GroupOrder g = groupService.get(groupId);
+        return Map.of(
+                "group_id", g.groupId(),
+                "restaurant_id", g.restaurantId(),
+                "restaurant_name", g.restaurantName(),
+                "city", g.city(),
+                "dishes", catalog.menuFor(g.restaurantId())
+        );
     }
 
     @PostMapping("/{groupId}/public")

@@ -24,7 +24,7 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/healthz", "/api/eval/token", "/api/groups/*/public").permitAll()
+                        .requestMatchers("/healthz", "/api/eval/token", "/api/groups/*/public", "/api/groups/*/menu/public").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(bearerAuthFilter, UsernamePasswordAuthenticationFilter.class)

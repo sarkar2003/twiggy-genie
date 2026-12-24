@@ -3,11 +3,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:shimmer/shimmer.dart';
 import '../core/api_client.dart';
 import '../core/theme.dart';
 
-/// Shared-link Group Order screen (/#/group/<groupId>) backed by live Cloud Firestore snapshots.
+/// Shared-link Group Order Room (/#/group/<groupId>):
+/// - Left: Friend's personal Genie Chat (scoped to their diet/allergens + the group restaurant) + Interactive Clickable Menu
+/// - Right: Friend Profile (Name, Diet, Red-X Blocked Allergens) + Live Combined Group Basket (Firestore real-time snapshots)
 class GroupOrderScreen extends StatefulWidget {
   final String groupId;
   final TwiggyApiClient api;
@@ -20,170 +21,449 @@ class GroupOrderScreen extends StatefulWidget {
 
 class _GroupOrderScreenState extends State<GroupOrderScreen> {
   final TextEditingController _nameCtrl = TextEditingController(text: 'Friend');
-  final TextEditingController _dishCtrl = TextEditingController(text: 'D0001');
+  final TextEditingController _chatCtrl = TextEditingController();
+  final ScrollController _chatScroll = ScrollController();
+
+  final TwiggyApiClient _friendApi = TwiggyApiClient();
+  final String _participantId = 'p_${DateTime.now().millisecondsSinceEpoch % 100000}';
+
   String _diet = 'veg';
   final Set<String> _allergens = {};
+  String _restaurantId = '';
+  String _restaurantName = 'Loading restaurant...';
+  String _city = 'Bengaluru';
+  List<Map<String, dynamic>> _menu = [];
+  bool _loadingMenu = true;
+  bool _streaming = false;
+  String? _sessionId;
   String? _statusMsg;
+
+  final List<({bool isUser, String text})> _chat = [
+    (
+      isUser: false,
+      text: 'Welcome to the Group Order Room! Set your name, diet, and blocked allergens on the right, then browse the menu or ask me to recommend safe dishes from this restaurant.',
+    ),
+  ];
 
   static const _diets = ['veg', 'jain', 'eggetarian', 'nonveg'];
   static const _allAllergens = ['peanut', 'tree_nut', 'dairy', 'egg', 'soy', 'gluten', 'shellfish'];
 
-  Future<void> _addItem() async {
+  @override
+  void initState() {
+    super.initState();
+    _loadGroupAndMenu();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _chatCtrl.dispose();
+    _chatScroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadGroupAndMenu() async {
+    setState(() => _loadingMenu = true);
+    try {
+      final res = await http
+          .get(Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/menu/public'))
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final rawDishes = (data['dishes'] as List<dynamic>?) ?? [];
+        if (mounted) {
+          setState(() {
+            _restaurantId = (data['restaurant_id'] ?? '').toString();
+            _restaurantName = (data['restaurant_name'] ?? _restaurantId).toString();
+            _city = (data['city'] ?? 'Bengaluru').toString();
+            _menu = rawDishes.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            _loadingMenu = false;
+          });
+        }
+        await _syncFriendChatSession();
+      } else {
+        if (mounted) setState(() => _loadingMenu = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingMenu = false);
+    }
+  }
+
+  Future<void> _syncFriendChatSession() async {
+    try {
+      _sessionId = null;
+      await _friendApi.mintSessionToken(
+        diet: _diet,
+        allergens: _allergens.toList(),
+        city: _city,
+        budget: 500,
+      );
+    } catch (_) {}
+  }
+
+  bool _isDishSafeForFriend(Map<String, dynamic> dish) {
+    final vt = (dish['veg_type'] ?? 'veg').toString();
+    final jain = dish['jain_friendly'] == true;
+    final dietOk = switch (_diet) {
+      'jain' => vt == 'veg' && jain,
+      'veg' => vt == 'veg',
+      'eggetarian' => vt == 'veg' || vt == 'egg',
+      _ => true,
+    };
+    if (!dietOk) return false;
+    final dishAllergens = ((dish['allergens'] as List<dynamic>?) ?? []).map((e) => e.toString()).toSet();
+    return dishAllergens.intersection(_allergens).isEmpty;
+  }
+
+  Future<void> _addDishToGroup(Map<String, dynamic> dish) async {
     setState(() => _statusMsg = null);
     try {
-      final res = await http.post(
-        Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/public'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'participant_name': _nameCtrl.text.trim(),
-          'diet': _diet,
-          'allergens': _allergens.toList(),
-          'dish_id': _dishCtrl.text.trim(),
-          'quantity': 1,
-        }),
-      );
+      final res = await http
+          .post(
+            Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/public'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'participant_id': _participantId,
+              'participant_name': _nameCtrl.text.trim().isEmpty ? 'Friend' : _nameCtrl.text.trim(),
+              'diet': _diet,
+              'allergens': _allergens.toList(),
+              'dish_id': dish['id'],
+              'quantity': 1,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
       if (res.statusCode >= 400) {
-        setState(() => _statusMsg = 'Guardrail blocked: ${res.body}');
+        final err = jsonDecode(res.body);
+        setState(() => _statusMsg = 'Guardrail blocked: ${err['message'] ?? res.body}');
       } else {
-        setState(() => _statusMsg = 'Item added to group order.');
+        setState(() => _statusMsg = 'Added ${dish['name']} (Rs.${dish['price']}) to the group order.');
       }
     } catch (e) {
       setState(() => _statusMsg = 'Error: $e');
     }
   }
 
+  Future<void> _askGroupGenie(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _streaming) return;
+    _chatCtrl.clear();
+
+    if (_friendApi.bearerToken == null) {
+      await _syncFriendChatSession();
+    }
+
+    setState(() {
+      _chat.add((isUser: true, text: trimmed));
+      _chat.add((isUser: false, text: ''));
+      _streaming = true;
+    });
+
+    final scopedPrompt =
+        '[Group Order at $_restaurantName ($_restaurantId) in $_city] '
+        'Only recommend safe dishes from restaurant $_restaurantId for my diet ($_diet) and blocked allergens (${_allergens.isEmpty ? "none" : _allergens.join(", ")}). '
+        'User asks: $trimmed';
+
+    String reply = '';
+    try {
+      await for (final evt in _friendApi.streamChat(scopedPrompt, sessionId: _sessionId)) {
+        if (evt.event == 'text_delta') {
+          reply += (evt.data['delta'] ?? '').toString();
+          setState(() => _chat[_chat.length - 1] = (isUser: false, text: reply));
+        } else if (evt.event == 'done') {
+          _sessionId = evt.data['session_id']?.toString() ?? _sessionId;
+        } else if (evt.event == 'error') {
+          reply = 'Error: ${evt.data['message']}';
+          setState(() => _chat[_chat.length - 1] = (isUser: false, text: reply));
+        }
+      }
+    } catch (e) {
+      setState(() => _chat[_chat.length - 1] = (isUser: false, text: 'Error: $e'));
+    } finally {
+      if (mounted) setState(() => _streaming = false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_chatScroll.hasClients) {
+          _chatScroll.jumpTo(_chatScroll.position.maxScrollExtent);
+        }
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isWide = MediaQuery.of(context).size.width >= 820;
     return Scaffold(
       appBar: AppBar(
         backgroundColor: TwiggyTheme.bg,
+        surfaceTintColor: Colors.transparent,
         title: Row(
           children: [
             const Icon(LucideIcons.users, color: TwiggyTheme.gold, size: 20),
             const SizedBox(width: 8),
-            Text('GROUP ORDER • ${widget.groupId}', style: TwiggyTheme.mono(size: 14, color: TwiggyTheme.gold)),
+            Text('GROUP ROOM • $_restaurantName (${widget.groupId})', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
           ],
         ),
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
+          constraints: const BoxConstraints(maxWidth: 1280),
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance.collection('groupOrders').doc(widget.groupId).snapshots(),
-              builder: (context, snap) {
-                if (snap.connectionState == ConnectionState.waiting) {
-                  return Shimmer.fromColors(
-                    baseColor: TwiggyTheme.surface,
-                    highlightColor: const Color(0xFF333333),
-                    child: Container(height: 180, decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(8))),
-                  );
-                }
-                final data = snap.data?.data();
-                final participants = (data?['participants'] as Map<String, dynamic>?) ?? {};
-                return ListView(
-                  children: [
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              data == null
-                                  ? 'Group ${widget.groupId} (connect backend to sync Firestore)'
-                                  : '${data['restaurantName']} (${data['restaurantId']}) • ${data['status']}',
-                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(child: TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Your Name', isDense: true))),
-                                const SizedBox(width: 12),
-                                Expanded(child: TextField(controller: _dishCtrl, decoration: const InputDecoration(labelText: 'Dish ID (e.g. D0001)', isDense: true))),
-                                const SizedBox(width: 12),
-                                SizedBox(
-                                  width: 150,
-                                  child: DropdownButtonFormField<String>(
-                                    initialValue: _diet,
-                                    decoration: const InputDecoration(labelText: 'Diet', isDense: true),
-                                    items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
-                                    onChanged: (v) => setState(() => _diet = v ?? _diet),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            const Text('Blocked Allergens (Red X = Strictly Excluded)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: _allAllergens.map((a) {
-                                final blocked = _allergens.contains(a);
-                                return FilterChip(
-                                  showCheckmark: false,
-                                  avatar: Icon(
-                                    blocked ? LucideIcons.x : LucideIcons.plus,
-                                    size: 13,
-                                    color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted,
-                                  ),
-                                  label: Text(a.replaceAll('_', ' '), style: TwiggyTheme.mono(size: 11)),
-                                  selected: blocked,
-                                  selectedColor: TwiggyTheme.primary.withValues(alpha: 0.25),
-                                  side: BorderSide(color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.25)),
-                                  onSelected: (s) => setState(() => s ? _allergens.add(a) : _allergens.remove(a)),
-                                );
-                              }).toList(),
-                            ),
-                            const SizedBox(height: 12),
-                            ElevatedButton.icon(
-                              onPressed: _addItem,
-                              icon: const Icon(LucideIcons.plus, size: 16),
-                              label: const Text('Add Dish to Group Order'),
-                            ),
-                            if (_statusMsg != null) ...[
-                              const SizedBox(height: 8),
-                              Text(_statusMsg!, style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Live Participants (Firestore Stream)', style: TextStyle(fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 8),
-                            if (participants.isEmpty)
-                              const Text('No items added yet.', style: TextStyle(color: TwiggyTheme.muted))
-                            else
-                              ...participants.values.map((raw) {
-                                final p = raw as Map<String, dynamic>;
-                                final items = (p['items'] as List<dynamic>?) ?? [];
-                                return ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text('${p['name']} (${p['diet']})'),
-                                  subtitle: Text(items.map((i) => '${i['dishName']} x${i['quantity']}').join(', '), style: TwiggyTheme.mono(size: 11)),
-                                );
-                              }),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
+            child: isWide
+                ? Row(
+                    children: [
+                      Expanded(flex: 60, child: _buildLeftWorkspace()),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 40, child: _buildRightPanel()),
+                    ],
+                  )
+                : _buildLeftWorkspace(),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildLeftWorkspace() {
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          Container(
+            decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(8)),
+            child: const TabBar(
+              indicatorColor: TwiggyTheme.primary,
+              labelColor: TwiggyTheme.textPrimary,
+              unselectedLabelColor: TwiggyTheme.muted,
+              tabs: [
+                Tab(icon: Icon(LucideIcons.messageSquare, size: 16), text: 'Ask Genie (For Your Diet)'),
+                Tab(icon: Icon(LucideIcons.utensils, size: 16), text: 'Browse & Add Any Dish'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_statusMsg != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: TwiggyTheme.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: TwiggyTheme.gold.withValues(alpha: 0.5)),
+              ),
+              child: Text(_statusMsg!, style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
+            ),
+          Expanded(
+            child: TabBarView(
+              children: [_buildGroupChatTab(), _buildMenuTab()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupChatTab() {
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.builder(
+            controller: _chatScroll,
+            itemCount: _chat.length,
+            itemBuilder: (_, i) {
+              final m = _chat[i];
+              return Align(
+                alignment: m.isUser ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  decoration: BoxDecoration(
+                    color: m.isUser ? TwiggyTheme.primary.withValues(alpha: 0.2) : TwiggyTheme.surface,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(m.text.isEmpty && _streaming ? 'Thinking...' : m.text, style: const TextStyle(height: 1.5)),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _chatCtrl,
+                onSubmitted: _askGroupGenie,
+                decoration: InputDecoration(
+                  hintText: 'Ask Genie what is safe for you at $_restaurantName...',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _streaming ? null : () => _askGroupGenie(_chatCtrl.text),
+              icon: const Icon(LucideIcons.send, size: 15),
+              label: const Text('Ask'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMenuTab() {
+    if (_loadingMenu) {
+      return const Center(child: Text('Loading menu...', style: TextStyle(color: TwiggyTheme.muted)));
+    }
+    if (_menu.isEmpty) {
+      return const Center(child: Text('Menu unavailable.', style: TextStyle(color: TwiggyTheme.muted)));
+    }
+    return ListView.separated(
+      itemCount: _menu.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (_, i) {
+        final d = _menu[i];
+        final safe = _isDishSafeForFriend(d);
+        final allergens = ((d['allergens'] as List<dynamic>?) ?? []).join(', ');
+        return Card(
+          child: ListTile(
+            title: Row(
+              children: [
+                Expanded(child: Text('${d['name']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                Text('Rs.${d['price']}', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
+              ],
+            ),
+            subtitle: Text(
+              '${d['id']} • ${d['veg_type']}${d['jain_friendly'] == true ? " • Jain" : ""} • Spice ${d['spice_level']}/5'
+              '${allergens.isNotEmpty ? " • Allergens: $allergens" : ""}',
+              style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
+            ),
+            trailing: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: safe ? TwiggyTheme.primary : TwiggyTheme.surfaceAlt,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+              onPressed: () => _addDishToGroup(d),
+              icon: Icon(safe ? LucideIcons.plus : LucideIcons.ban, size: 14),
+              label: Text(safe ? 'Add' : 'Blocked', style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildRightPanel() {
+    return ListView(
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(LucideIcons.userCheck, size: 16, color: TwiggyTheme.gold),
+                    SizedBox(width: 8),
+                    Text('Your Group Profile & Guardrails', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Your Name', isDense: true)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: _diet,
+                  decoration: const InputDecoration(labelText: 'Your Diet', isDense: true),
+                  items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
+                  onChanged: (v) {
+                    setState(() => _diet = v ?? _diet);
+                    _syncFriendChatSession();
+                  },
+                ),
+                const SizedBox(height: 10),
+                const Text('Blocked Allergens (Red X = Strictly Excluded)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _allAllergens.map((a) {
+                    final blocked = _allergens.contains(a);
+                    return FilterChip(
+                      showCheckmark: false,
+                      avatar: Icon(
+                        blocked ? LucideIcons.x : LucideIcons.plus,
+                        size: 13,
+                        color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted,
+                      ),
+                      label: Text(a.replaceAll('_', ' '), style: TwiggyTheme.mono(size: 11)),
+                      selected: blocked,
+                      selectedColor: TwiggyTheme.primary.withValues(alpha: 0.25),
+                      side: BorderSide(color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.25)),
+                      onSelected: (s) {
+                        setState(() => s ? _allergens.add(a) : _allergens.remove(a));
+                        _syncFriendChatSession();
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('groupOrders').doc(widget.groupId).snapshots(),
+          builder: (context, snap) {
+            final data = snap.data?.data();
+            final participants = (data?['participants'] as Map<String, dynamic>?) ?? {};
+            int groupTotal = 0;
+            for (final raw in participants.values) {
+              final items = ((raw as Map<String, dynamic>)['items'] as List<dynamic>?) ?? [];
+              for (final it in items) {
+                groupTotal += ((it['unitPrice'] ?? 0) as num).toInt() * ((it['quantity'] ?? 1) as num).toInt();
+              }
+            }
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(LucideIcons.shoppingBag, size: 16, color: TwiggyTheme.primary),
+                        const SizedBox(width: 8),
+                        const Text('Live Group Basket', style: TextStyle(fontWeight: FontWeight.w700)),
+                        const Spacer(),
+                        Text('Rs.$groupTotal', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (participants.isEmpty)
+                      const Text('No dishes added yet. Friends can add any dish from the menu!', style: TextStyle(color: TwiggyTheme.muted, fontSize: 13))
+                    else
+                      ...participants.values.map((raw) {
+                        final p = raw as Map<String, dynamic>;
+                        final items = (p['items'] as List<dynamic>?) ?? [];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text('${p['name']} (${p['diet']})', style: const TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: Text(
+                            items.map((i) => '${i['dishName']} x${i['quantity']} (Rs.${i['unitPrice']})').join(', '),
+                            style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
+                          ),
+                        );
+                      }),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }
