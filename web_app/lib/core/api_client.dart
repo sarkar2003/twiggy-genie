@@ -8,6 +8,8 @@ class TwiggyApiClient {
 
   TwiggyApiClient({this.baseUrl = const String.fromEnvironment('API_BASE', defaultValue: 'http://localhost:7860')});
 
+  static const _reqTimeout = Duration(seconds: 12);
+
   Map<String, String> _headers() => {
         'Content-Type': 'application/json',
         if (bearerToken != null) 'Authorization': 'Bearer $bearerToken',
@@ -19,41 +21,54 @@ class TwiggyApiClient {
     required String city,
     int budget = 500,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/api/eval/token'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'diet': diet, 'allergens': allergens, 'city': city, 'budget': budget}),
-    );
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/eval/token'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'diet': diet, 'allergens': allergens, 'city': city, 'budget': budget}),
+        )
+        .timeout(_reqTimeout);
     if (res.statusCode >= 400) throw Exception('Auth failed: ${res.body}');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     bearerToken = data['token'] as String;
     return bearerToken!;
   }
 
+  Future<String?> mintPersonalMcpToken() async {
+    final res = await http
+        .post(Uri.parse('$baseUrl/api/auth/mcp-token'), headers: _headers())
+        .timeout(_reqTimeout);
+    if (res.statusCode >= 400) return bearerToken;
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return data['token'] as String? ?? bearerToken;
+  }
+
   Future<Map<String, dynamic>> getContext() async {
-    final res = await http.get(Uri.parse('$baseUrl/api/context'), headers: _headers());
+    final res = await http.get(Uri.parse('$baseUrl/api/context'), headers: _headers()).timeout(_reqTimeout);
     if (res.statusCode >= 400) return {};
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> getCart() async {
-    final res = await http.get(Uri.parse('$baseUrl/api/cart'), headers: _headers());
+    final res = await http.get(Uri.parse('$baseUrl/api/cart'), headers: _headers()).timeout(_reqTimeout);
     if (res.statusCode >= 400) return {'items': [], 'subtotal_rupees': 0};
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   Future<List<dynamic>> listOrders() async {
-    final res = await http.get(Uri.parse('$baseUrl/api/orders'), headers: _headers());
+    final res = await http.get(Uri.parse('$baseUrl/api/orders'), headers: _headers()).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     return jsonDecode(res.body) as List<dynamic>;
   }
 
   Future<Map<String, dynamic>> createGroupOrder(String restaurantId) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/api/groups'),
-      headers: _headers(),
-      body: jsonEncode({'restaurant_id': restaurantId}),
-    );
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/groups'),
+          headers: _headers(),
+          body: jsonEncode({'restaurant_id': restaurantId}),
+        )
+        .timeout(_reqTimeout);
     if (res.statusCode >= 400) throw Exception(res.body);
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
@@ -65,7 +80,12 @@ class TwiggyApiClient {
 
     final client = http.Client();
     try {
-      final resp = await client.send(req);
+      final resp = await client.send(req).timeout(const Duration(seconds: 65));
+      if (resp.statusCode >= 400) {
+        final body = await resp.stream.bytesToString();
+        yield (event: 'error', data: {'message': 'HTTP ${resp.statusCode}: $body'});
+        return;
+      }
       String currentEvent = 'message';
       await for (final line in resp.stream.transform(utf8.decoder).transform(const LineSplitter())) {
         if (line.startsWith('event:')) {

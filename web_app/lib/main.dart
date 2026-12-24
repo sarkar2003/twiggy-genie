@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:shimmer/shimmer.dart';
 import 'chat/voice_controller.dart';
 import 'core/api_client.dart';
 import 'core/theme.dart';
@@ -60,7 +60,16 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
 
-  final List<_ChatEntry> _messages = [];
+  StreamSubscription<User?>? _authSub;
+  User? _firebaseUser;
+
+  final List<_ChatEntry> _messages = [
+    _ChatEntry(
+      isUser: false,
+      text: 'Welcome to Twiggy Genie. Tell me what you feel like eating (in English or Hinglish, by text or voice), '
+          'and I will search restaurants, enforce your diet and allergen guardrails, preview your order, and track delivery.',
+    ),
+  ];
   Map<String, dynamic> _cart = {'items': [], 'subtotal_rupees': 0};
   List<dynamic> _orders = [];
   Map<String, dynamic> _context = {};
@@ -70,7 +79,8 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   final Set<String> _allergens = {'peanut'};
   int _budget = 500;
   String? _sessionId;
-  bool _initializing = true;
+  bool _connecting = true;
+  String? _connectionError;
   bool _streaming = false;
 
   static const _cities = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
@@ -80,37 +90,87 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   @override
   void initState() {
     super.initState();
-    _voice.addListener(() => setState(() {}));
+    _voice.addListener(() {
+      if (mounted) setState(() {});
+    });
+    _firebaseUser = FirebaseAuth.instance.currentUser;
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((u) async {
+      if (!mounted) return;
+      setState(() => _firebaseUser = u);
+      if (u != null) {
+        final idToken = await u.getIdToken();
+        if (idToken != null) {
+          _api.bearerToken = idToken;
+          await _refreshData();
+        }
+      }
+    });
     _bootstrap();
   }
 
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    _inputCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  /// Connects in the background without blocking the chat UI behind a fullscreen shimmer.
   Future<void> _bootstrap() async {
-    setState(() => _initializing = true);
+    setState(() {
+      _connecting = true;
+      _connectionError = null;
+    });
     try {
-      await _api.mintSessionToken(
-        diet: _diet,
-        allergens: _allergens.toList(),
-        city: _city,
-        budget: _budget,
-      );
-      final ctx = await _api.getContext();
-      final cart = await _api.getCart();
-      final orders = await _api.listOrders();
-      setState(() {
-        _context = ctx;
-        _cart = cart;
-        _orders = orders;
-        _initializing = false;
-      });
-    } catch (_) {
-      setState(() => _initializing = false);
+      if (_firebaseUser != null) {
+        final idTok = await _firebaseUser!.getIdToken();
+        if (idTok != null) {
+          _api.bearerToken = idTok;
+        }
+      }
+      if (_api.bearerToken == null || _firebaseUser == null) {
+        await _api.mintSessionToken(
+          diet: _diet,
+          allergens: _allergens.toList(),
+          city: _city,
+          budget: _budget,
+        );
+      }
+      await _refreshData();
+      if (mounted) setState(() => _connecting = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _connecting = false;
+          _connectionError = 'Backend warming up or unreachable ($e). Tap Retry or send a message.';
+        });
+      }
     }
+  }
+
+  Future<void> _refreshData() async {
+    final results = await Future.wait([
+      _api.getContext().catchError((_) => <String, dynamic>{}),
+      _api.getCart().catchError((_) => <String, dynamic>{'items': [], 'subtotal_rupees': 0}),
+      _api.listOrders().catchError((_) => <dynamic>[]),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _context = results[0] as Map<String, dynamic>;
+      _cart = results[1] as Map<String, dynamic>;
+      _orders = results[2] as List<dynamic>;
+    });
   }
 
   Future<void> _sendMessage(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _streaming) return;
     _inputCtrl.clear();
+
+    if (_api.bearerToken == null) {
+      await _bootstrap();
+    }
 
     final assistant = _ChatEntry(isUser: false, text: '');
     setState(() {
@@ -137,18 +197,23 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           });
         } else if (evt.event == 'cart_sync') {
           setState(() => _cart = evt.data);
+        } else if (evt.event == 'error') {
+          setState(() => assistant.text = 'Error: ${evt.data['message'] ?? evt.data}');
         } else if (evt.event == 'done') {
           _sessionId = evt.data['session_id']?.toString() ?? _sessionId;
         }
         _scrollToBottom();
       }
-      final orders = await _api.listOrders();
-      setState(() => _orders = orders);
+      if (assistant.text.isEmpty) {
+        setState(() => assistant.text = 'No response received from Genie. Please try again.');
+      }
+      final orders = await _api.listOrders().catchError((_) => _orders);
+      if (mounted) setState(() => _orders = orders);
       await _voice.speak(assistant.text);
     } catch (e) {
-      setState(() => assistant.text = 'Connection error: $e');
+      if (mounted) setState(() => assistant.text = 'Connection error: $e');
     } finally {
-      setState(() => _streaming = false);
+      if (mounted) setState(() => _streaming = false);
     }
   }
 
@@ -164,47 +229,259 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     });
   }
 
-  Future<void> _signInWithGoogle() async {
-    try {
-      final cred = await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());
-      final idToken = await cred.user?.getIdToken();
-      if (idToken != null) {
-        _api.bearerToken = idToken;
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Signed in with Firebase as ${cred.user?.email ?? "user"}')),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Enable Google Sign-In in Firebase Console Auth: $e')),
-        );
-      }
-    }
-  }
+  Future<void> _openAuthDialog() async {
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    String? errorMsg;
+    bool busy = false;
 
-  void _copyMcpToken() {
-    final tok = _api.bearerToken ?? '';
-    if (tok.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: tok));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Personal MCP Bearer token copied to clipboard')),
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> runAuth(Future<UserCredential> Function() action) async {
+            setDialogState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              final cred = await action();
+              final idToken = await cred.user?.getIdToken();
+              if (idToken != null) _api.bearerToken = idToken;
+              if (mounted) {
+                setState(() => _firebaseUser = cred.user);
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Signed in as ${cred.user?.email ?? cred.user?.displayName ?? "user"}')),
+                );
+              }
+              await _refreshData();
+            } on FirebaseAuthException catch (e) {
+              setDialogState(() {
+                busy = false;
+                errorMsg = e.message ?? e.code;
+              });
+            } catch (e) {
+              setDialogState(() {
+                busy = false;
+                errorMsg = e.toString();
+              });
+            }
+          }
+
+          return AlertDialog(
+            backgroundColor: TwiggyTheme.surface,
+            title: const Row(
+              children: [
+                Icon(LucideIcons.shieldCheck, color: TwiggyTheme.gold, size: 20),
+                SizedBox(width: 8),
+                Text('Sign In to Twiggy Genie'),
+              ],
+            ),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email', isDense: true),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Password (min 6 chars)', isDense: true),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Text(errorMsg!, style: const TextStyle(color: TwiggyTheme.primary, fontSize: 12)),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: busy
+                              ? null
+                              : () => runAuth(() => FirebaseAuth.instance.signInWithEmailAndPassword(
+                                    email: emailCtrl.text.trim(),
+                                    password: passCtrl.text,
+                                  )),
+                          child: const Text('Sign In'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: busy
+                              ? null
+                              : () => runAuth(() => FirebaseAuth.instance.createUserWithEmailAndPassword(
+                                    email: emailCtrl.text.trim(),
+                                    password: passCtrl.text,
+                                  )),
+                          child: const Text('Create Account'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Divider(),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => runAuth(() => FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider())),
+                    icon: const Icon(LucideIcons.globe, size: 16, color: TwiggyTheme.gold),
+                    label: const Text('Continue with Google'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  Future<void> _createGroupOrder() async {
+  Future<void> _signOut() async {
+    await FirebaseAuth.instance.signOut();
+    _api.bearerToken = null;
+    if (mounted) {
+      setState(() => _firebaseUser = null);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Signed out. Switched to guest session.')));
+    }
+    await _bootstrap();
+  }
+
+  Future<void> _openMcpModal() async {
+    final token = await _api.mintPersonalMcpToken() ?? _api.bearerToken ?? '';
+    final mcpUrl = '${_api.baseUrl}/mcp';
+    final snippet = const JsonEncoder.withIndent('  ').convert({
+      'mcpServers': {
+        'twiggy-genie': {
+          'url': mcpUrl,
+          'headers': {'Authorization': 'Bearer $token'},
+        }
+      }
+    });
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TwiggyTheme.surface,
+        title: const Row(
+          children: [
+            Icon(LucideIcons.keyRound, color: TwiggyTheme.gold, size: 20),
+            SizedBox(width: 8),
+            Text('Connect External AI via MCP'),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Use this Bearer token in Cursor, Claude Desktop, or MCP Inspector to order food via Twiggy\'s /mcp server. '
+                'Items added by external AI tools sync directly into your live cart.',
+                style: TextStyle(fontSize: 13, color: TwiggyTheme.muted),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: TwiggyTheme.surfaceAlt, borderRadius: BorderRadius.circular(8)),
+                child: SelectableText(snippet, style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold)),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: token));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bearer token copied')));
+            },
+            child: const Text('Copy Token'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: snippet));
+              Navigator.of(ctx).pop();
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('MCP JSON config copied')));
+            },
+            child: const Text('Copy MCP Config'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openGroupOrderModal() async {
     final restId = (_cart['restaurant_id'] ?? 'R001').toString();
     try {
       final res = await _api.createGroupOrder(restId);
-      final sharePath = res['share_path']?.toString() ?? '';
-      await Clipboard.setData(ClipboardData(text: sharePath));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Group order created for $restId. Share path copied: $sharePath')),
-        );
-      }
+      final sharePath = res['share_path']?.toString() ?? '/#/group/demo';
+      final fullUrl = '${Uri.base.origin}$sharePath';
+      final routeName = sharePath.startsWith('/#') ? sharePath.substring(2) : sharePath;
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: TwiggyTheme.surface,
+          title: const Row(
+            children: [
+              Icon(LucideIcons.users, color: TwiggyTheme.gold, size: 20),
+              SizedBox(width: 8),
+              Text('Shared Group Order Created'),
+            ],
+          ),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Share this link with friends to order together from restaurant $restId. '
+                  'Each friend sets their own diet & allergens and adds dishes live via Firestore.',
+                  style: const TextStyle(fontSize: 13, color: TwiggyTheme.muted),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: TwiggyTheme.surfaceAlt, borderRadius: BorderRadius.circular(8)),
+                  child: SelectableText(fullUrl, style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: fullUrl));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Group share link copied')));
+              },
+              child: const Text('Copy Link'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).pushNamed(routeName);
+              },
+              child: const Text('Open Group Room'),
+            ),
+          ],
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Group order error: $e')));
@@ -248,23 +525,40 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           ],
         ),
         actions: [
-          TextButton.icon(
-            onPressed: _signInWithGoogle,
-            icon: const Icon(LucideIcons.logIn, size: 16, color: TwiggyTheme.muted),
-            label: Text(
-              FirebaseAuth.instance.currentUser?.displayName ?? 'Sign In',
-              style: const TextStyle(color: TwiggyTheme.muted),
+          if (_firebaseUser == null)
+            TextButton.icon(
+              onPressed: _openAuthDialog,
+              icon: const Icon(LucideIcons.logIn, size: 16, color: TwiggyTheme.textPrimary),
+              label: const Text('Sign In', style: TextStyle(color: TwiggyTheme.textPrimary)),
+            )
+          else
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.userCheck, size: 15, color: TwiggyTheme.gold),
+                const SizedBox(width: 6),
+                Text(
+                  _firebaseUser!.displayName ?? _firebaseUser!.email ?? 'Signed In',
+                  style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold),
+                ),
+                IconButton(
+                  tooltip: 'Sign Out',
+                  onPressed: _signOut,
+                  icon: const Icon(LucideIcons.logOut, size: 16, color: TwiggyTheme.muted),
+                ),
+              ],
             ),
-          ),
           TextButton.icon(
-            onPressed: _createGroupOrder,
+            tooltip: 'Start a shared group order link for friends',
+            onPressed: _openGroupOrderModal,
             icon: const Icon(LucideIcons.users, size: 16, color: TwiggyTheme.muted),
-            label: const Text('Group Link', style: TextStyle(color: TwiggyTheme.muted)),
+            label: const Text('Group Order', style: TextStyle(color: TwiggyTheme.muted)),
           ),
           TextButton.icon(
-            onPressed: _copyMcpToken,
+            tooltip: 'Get personal MCP Bearer token for Cursor / Claude Desktop / MCP Inspector',
+            onPressed: _openMcpModal,
             icon: const Icon(LucideIcons.keyRound, size: 16, color: TwiggyTheme.gold),
-            label: const Text('Copy MCP Token', style: TextStyle(color: TwiggyTheme.gold)),
+            label: const Text('MCP Token', style: TextStyle(color: TwiggyTheme.gold)),
           ),
           const SizedBox(width: 12),
         ],
@@ -274,34 +568,52 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           constraints: const BoxConstraints(maxWidth: 1280),
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: _initializing
-                ? _buildShimmerSkeleton()
-                : isWide
-                    ? Row(
-                        children: [
-                          Expanded(flex: 65, child: _buildChatTheater()),
-                          const SizedBox(width: 16),
-                          Expanded(flex: 35, child: _buildSidebar()),
-                        ],
-                      )
-                    : _buildChatTheater(),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildShimmerSkeleton() {
-    return Shimmer.fromColors(
-      baseColor: TwiggyTheme.surface,
-      highlightColor: const Color(0xFF333333),
-      child: Column(
-        children: List.generate(
-          4,
-          (_) => Container(
-            height: 72,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(8)),
+            child: Column(
+              children: [
+                if (_connecting || _connectionError != null)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: TwiggyTheme.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: (_connectionError != null ? TwiggyTheme.primary : TwiggyTheme.gold).withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _connectionError != null ? LucideIcons.alertTriangle : LucideIcons.radio,
+                          size: 15,
+                          color: _connectionError != null ? TwiggyTheme.primary : TwiggyTheme.gold,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _connectionError ?? 'Syncing profile & live context with Twiggy API...',
+                            style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
+                          ),
+                        ),
+                        if (_connectionError != null)
+                          TextButton(onPressed: _bootstrap, child: const Text('Retry')),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: isWide
+                      ? Row(
+                          children: [
+                            Expanded(flex: 65, child: _buildChatTheater()),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 35, child: _buildSidebar()),
+                          ],
+                        )
+                      : _buildChatTheater(),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -310,12 +622,13 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
 
   Widget _buildChatTheater() {
     final chips = (_context['quickPrompts'] as List<dynamic>?)?.cast<String>() ??
-        ['Order spicy veg under 300 in 30 mins', 'Bhai kuch veg dinner mangwa de'];
+        ['Order spicy veg under 300 in 30 mins', 'Light Jain lunch', 'Bhai kuch veg dinner mangwa de'];
     return Column(
       children: [
-        if (_messages.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Align(
+            alignment: Alignment.centerLeft,
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -329,6 +642,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                   .toList(),
             ),
           ),
+        ),
         Expanded(
           child: ListView.builder(
             controller: _scrollCtrl,

@@ -3,6 +3,7 @@ package com.twiggy.context;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.twiggy.profile.City;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
@@ -16,9 +17,16 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class WeatherContextService {
-    private final RestClient restClient = RestClient.create();
+    private final RestClient restClient;
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<String, CachedWeather> cache = new ConcurrentHashMap<>();
+
+    public WeatherContextService() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(2_000);
+        factory.setReadTimeout(2_000);
+        this.restClient = RestClient.builder().requestFactory(factory).build();
+    }
 
     private record CachedWeather(double tempC, int weatherCode, boolean isRainy, String condition, Instant fetchedAt) {}
 
@@ -78,6 +86,7 @@ public class WeatherContextService {
             String cond = rainy ? "Rainy" : (code <= 3 ? "Clear/Partly Cloudy" : "Cloudy");
             return new CachedWeather(temp, code, rainy, cond, Instant.now());
         } catch (Exception e) {
+            // Fast 2s timeout fallback so weather never stalls chat or UI startup
             return new CachedWeather(27.0, 0, false, "Clear", Instant.now());
         }
     }
