@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shimmer/shimmer.dart';
 import '../core/api_client.dart';
 import '../core/theme.dart';
 
 /// Shared-link Group Order Room (/#/group/<groupId>):
-/// - Left: Friend's personal Genie Chat (scoped to their diet/allergens + the group restaurant) + Interactive Clickable Menu
-/// - Right: Friend Profile (Name, Diet, Red-X Blocked Allergens) + Live Combined Group Basket (Firestore real-time snapshots)
+/// - Shimmer skeletons while menu / Firestore basket load (design.md: shimmer, no circular spinners)
+/// - Proper timeout (15s), error state, and Retry handling
+/// - Left: Friend's personal Genie Chat + Interactive Clickable Menu
+/// - Right: Friend Profile (Name, Diet, Red-X Blocked Allergens) + Live Group Basket (Firestore stream)
 class GroupOrderScreen extends StatefulWidget {
   final String groupId;
   final TwiggyApiClient api;
@@ -30,13 +34,16 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   String _diet = 'veg';
   final Set<String> _allergens = {};
   String _restaurantId = '';
-  String _restaurantName = 'Loading restaurant...';
+  String _restaurantName = '';
   String _city = 'Bengaluru';
   List<Map<String, dynamic>> _menu = [];
   bool _loadingMenu = true;
+  String? _menuError;
+  String? _addingDishId;
   bool _streaming = false;
   String? _sessionId;
   String? _statusMsg;
+  bool _statusIsError = false;
 
   final List<({bool isUser, String text})> _chat = [
     (
@@ -63,11 +70,15 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   }
 
   Future<void> _loadGroupAndMenu() async {
-    setState(() => _loadingMenu = true);
+    if (!mounted) return;
+    setState(() {
+      _loadingMenu = true;
+      _menuError = null;
+    });
     try {
       final res = await http
           .get(Uri.parse('${widget.api.baseUrl}/api/groups/${widget.groupId}/menu/public'))
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final rawDishes = (data['dishes'] as List<dynamic>?) ?? [];
@@ -78,14 +89,32 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
             _city = (data['city'] ?? 'Bengaluru').toString();
             _menu = rawDishes.map((e) => Map<String, dynamic>.from(e as Map)).toList();
             _loadingMenu = false;
+            _menuError = null;
           });
         }
         await _syncFriendChatSession();
       } else {
-        if (mounted) setState(() => _loadingMenu = false);
+        if (mounted) {
+          setState(() {
+            _loadingMenu = false;
+            _menuError = 'Could not load group menu (HTTP ${res.statusCode}). Check the group link or tap Retry.';
+          });
+        }
       }
-    } catch (_) {
-      if (mounted) setState(() => _loadingMenu = false);
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _loadingMenu = false;
+          _menuError = 'Menu request timed out after 15s (server may be warming up). Tap Retry.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingMenu = false;
+          _menuError = 'Network error loading menu: $e';
+        });
+      }
     }
   }
 
@@ -116,7 +145,13 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   }
 
   Future<void> _addDishToGroup(Map<String, dynamic> dish) async {
-    setState(() => _statusMsg = null);
+    final dishId = dish['id'].toString();
+    if (_addingDishId != null) return;
+    setState(() {
+      _addingDishId = dishId;
+      _statusMsg = null;
+      _statusIsError = false;
+    });
     try {
       final res = await http
           .post(
@@ -127,19 +162,43 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
               'participant_name': _nameCtrl.text.trim().isEmpty ? 'Friend' : _nameCtrl.text.trim(),
               'diet': _diet,
               'allergens': _allergens.toList(),
-              'dish_id': dish['id'],
+              'dish_id': dishId,
               'quantity': 1,
             }),
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
       if (res.statusCode >= 400) {
-        final err = jsonDecode(res.body);
-        setState(() => _statusMsg = 'Guardrail blocked: ${err['message'] ?? res.body}');
+        String msg = res.body;
+        try {
+          msg = (jsonDecode(res.body)['message'] ?? res.body).toString();
+        } catch (_) {}
+        setState(() {
+          _statusMsg = 'Guardrail blocked: $msg';
+          _statusIsError = true;
+        });
       } else {
-        setState(() => _statusMsg = 'Added ${dish['name']} (Rs.${dish['price']}) to the group order.');
+        setState(() {
+          _statusMsg = 'Added ${dish['name']} (Rs.${dish['price']}) to the live group basket.';
+          _statusIsError = false;
+        });
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _statusMsg = 'Adding dish timed out after 15s. Please try again.';
+          _statusIsError = true;
+        });
       }
     } catch (e) {
-      setState(() => _statusMsg = 'Error: $e');
+      if (mounted) {
+        setState(() {
+          _statusMsg = 'Error adding dish: $e';
+          _statusIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _addingDishId = null);
     }
   }
 
@@ -158,14 +217,16 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
       _streaming = true;
     });
 
+    final restLabel = _restaurantName.isEmpty ? widget.groupId : '$_restaurantName ($_restaurantId)';
     final scopedPrompt =
-        '[Group Order at $_restaurantName ($_restaurantId) in $_city] '
+        '[Group Order at $restLabel in $_city] '
         'Only recommend safe dishes from restaurant $_restaurantId for my diet ($_diet) and blocked allergens (${_allergens.isEmpty ? "none" : _allergens.join(", ")}). '
         'User asks: $trimmed';
 
     String reply = '';
     try {
       await for (final evt in _friendApi.streamChat(scopedPrompt, sessionId: _sessionId)) {
+        if (!mounted) break;
         if (evt.event == 'text_delta') {
           reply += (evt.data['delta'] ?? '').toString();
           setState(() => _chat[_chat.length - 1] = (isUser: false, text: reply));
@@ -176,8 +237,17 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
           setState(() => _chat[_chat.length - 1] = (isUser: false, text: reply));
         }
       }
+      if (mounted && reply.isEmpty) {
+        setState(() => _chat[_chat.length - 1] = (isUser: false, text: 'No response received. Please try again.'));
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() => _chat[_chat.length - 1] = (isUser: false, text: 'Genie response timed out. Please try again.'));
+      }
     } catch (e) {
-      setState(() => _chat[_chat.length - 1] = (isUser: false, text: 'Error: $e'));
+      if (mounted) {
+        setState(() => _chat[_chat.length - 1] = (isUser: false, text: 'Error: $e'));
+      }
     } finally {
       if (mounted) setState(() => _streaming = false);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -186,6 +256,18 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
         }
       });
     }
+  }
+
+  Widget _shimmerBox({required double height, double? width, double radius = 8}) {
+    return Shimmer.fromColors(
+      baseColor: TwiggyTheme.surface,
+      highlightColor: const Color(0xFF333333),
+      child: Container(
+        height: height,
+        width: width ?? double.infinity,
+        decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(radius)),
+      ),
+    );
   }
 
   @override
@@ -199,9 +281,26 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
           children: [
             const Icon(LucideIcons.users, color: TwiggyTheme.gold, size: 20),
             const SizedBox(width: 8),
-            Text('GROUP ROOM • $_restaurantName (${widget.groupId})', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
+            if (_loadingMenu && _restaurantName.isEmpty)
+              _shimmerBox(height: 18, width: 220, radius: 4)
+            else
+              Flexible(
+                child: Text(
+                  'GROUP ROOM • ${_restaurantName.isEmpty ? "Unavailable" : _restaurantName} (${widget.groupId})',
+                  style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh Group Menu',
+            onPressed: _loadingMenu ? null : _loadGroupAndMenu,
+            icon: const Icon(LucideIcons.refreshCw, size: 17, color: TwiggyTheme.muted),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
@@ -226,6 +325,7 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   Widget _buildLeftWorkspace() {
     return DefaultTabController(
       length: 2,
+      initialIndex: 1, // Open on Browse & Add Menu so friends immediately see shimmer -> dishes
       child: Column(
         children: [
           Container(
@@ -249,9 +349,29 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
               decoration: BoxDecoration(
                 color: TwiggyTheme.surface,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: TwiggyTheme.gold.withValues(alpha: 0.5)),
+                border: Border.all(
+                  color: (_statusIsError ? TwiggyTheme.primary : TwiggyTheme.gold).withValues(alpha: 0.6),
+                ),
               ),
-              child: Text(_statusMsg!, style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
+              child: Row(
+                children: [
+                  Icon(
+                    _statusIsError ? LucideIcons.ban : LucideIcons.checkCircle,
+                    size: 16,
+                    color: _statusIsError ? TwiggyTheme.primary : TwiggyTheme.gold,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _statusMsg!,
+                      style: TwiggyTheme.mono(
+                        size: 12,
+                        color: _statusIsError ? TwiggyTheme.textPrimary : TwiggyTheme.gold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           Expanded(
             child: TabBarView(
@@ -296,7 +416,7 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
                 controller: _chatCtrl,
                 onSubmitted: _askGroupGenie,
                 decoration: InputDecoration(
-                  hintText: 'Ask Genie what is safe for you at $_restaurantName...',
+                  hintText: 'Ask Genie what is safe for you at ${_restaurantName.isEmpty ? "this restaurant" : _restaurantName}...',
                 ),
               ),
             ),
@@ -314,17 +434,57 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
 
   Widget _buildMenuTab() {
     if (_loadingMenu) {
-      return const Center(child: Text('Loading menu...', style: TextStyle(color: TwiggyTheme.muted)));
+      return ListView.separated(
+        itemCount: 7,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, __) => _shimmerBox(height: 76),
+      );
+    }
+    if (_menuError != null) {
+      return Center(
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.alertTriangle, color: TwiggyTheme.primary, size: 28),
+                const SizedBox(height: 10),
+                Text(_menuError!, textAlign: TextAlign.center, style: const TextStyle(color: TwiggyTheme.muted)),
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  onPressed: _loadGroupAndMenu,
+                  icon: const Icon(LucideIcons.refreshCw, size: 15),
+                  label: const Text('Retry Loading Menu'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
     if (_menu.isEmpty) {
-      return const Center(child: Text('Menu unavailable.', style: TextStyle(color: TwiggyTheme.muted)));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(LucideIcons.utensilsCrossed, color: TwiggyTheme.muted, size: 28),
+            const SizedBox(height: 8),
+            const Text('No dishes found for this restaurant.', style: TextStyle(color: TwiggyTheme.muted)),
+            const SizedBox(height: 10),
+            OutlinedButton(onPressed: _loadGroupAndMenu, child: const Text('Reload')),
+          ],
+        ),
+      );
     }
     return ListView.separated(
       itemCount: _menu.length,
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (_, i) {
         final d = _menu[i];
+        final dishId = d['id'].toString();
         final safe = _isDishSafeForFriend(d);
+        final busy = _addingDishId == dishId;
         final allergens = ((d['allergens'] as List<dynamic>?) ?? []).join(', ');
         return Card(
           child: ListTile(
@@ -335,7 +495,7 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
               ],
             ),
             subtitle: Text(
-              '${d['id']} • ${d['veg_type']}${d['jain_friendly'] == true ? " • Jain" : ""} • Spice ${d['spice_level']}/5'
+              '$dishId • ${d['veg_type']}${d['jain_friendly'] == true ? " • Jain" : ""} • Spice ${d['spice_level']}/5'
               '${allergens.isNotEmpty ? " • Allergens: $allergens" : ""}',
               style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
             ),
@@ -344,9 +504,9 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
                 backgroundColor: safe ? TwiggyTheme.primary : TwiggyTheme.surfaceAlt,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
-              onPressed: () => _addDishToGroup(d),
-              icon: Icon(safe ? LucideIcons.plus : LucideIcons.ban, size: 14),
-              label: Text(safe ? 'Add' : 'Blocked', style: const TextStyle(fontSize: 12)),
+              onPressed: busy ? null : () => _addDishToGroup(d),
+              icon: Icon(busy ? LucideIcons.clock : (safe ? LucideIcons.plus : LucideIcons.ban), size: 14),
+              label: Text(busy ? 'Adding...' : (safe ? 'Add' : 'Blocked'), style: const TextStyle(fontSize: 12)),
             ),
           ),
         );
@@ -416,6 +576,31 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
         StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('groupOrders').doc(widget.groupId).snapshots(),
           builder: (context, snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _shimmerBox(height: 18, width: 160, radius: 4),
+                      const SizedBox(height: 12),
+                      _shimmerBox(height: 44),
+                      const SizedBox(height: 8),
+                      _shimmerBox(height: 44),
+                    ],
+                  ),
+                ),
+              );
+            }
+            if (snap.hasError) {
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text('Live basket sync error: ${snap.error}', style: const TextStyle(color: TwiggyTheme.primary, fontSize: 12)),
+                ),
+              );
+            }
             final data = snap.data?.data();
             final participants = (data?['participants'] as Map<String, dynamic>?) ?? {};
             int groupTotal = 0;
