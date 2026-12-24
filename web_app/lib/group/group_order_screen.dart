@@ -115,15 +115,27 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
                               ],
                             ),
                             const SizedBox(height: 10),
+                            const Text('Blocked Allergens (Red X = Strictly Excluded)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
-                              children: _allAllergens
-                                  .map((a) => FilterChip(
-                                        label: Text(a, style: TwiggyTheme.mono(size: 11)),
-                                        selected: _allergens.contains(a),
-                                        onSelected: (s) => setState(() => s ? _allergens.add(a) : _allergens.remove(a)),
-                                      ))
-                                  .toList(),
+                              runSpacing: 6,
+                              children: _allAllergens.map((a) {
+                                final blocked = _allergens.contains(a);
+                                return FilterChip(
+                                  showCheckmark: false,
+                                  avatar: Icon(
+                                    blocked ? LucideIcons.x : LucideIcons.plus,
+                                    size: 13,
+                                    color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted,
+                                  ),
+                                  label: Text(a.replaceAll('_', ' '), style: TwiggyTheme.mono(size: 11)),
+                                  selected: blocked,
+                                  selectedColor: TwiggyTheme.primary.withValues(alpha: 0.25),
+                                  side: BorderSide(color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.25)),
+                                  onSelected: (s) => setState(() => s ? _allergens.add(a) : _allergens.remove(a)),
+                                );
+                              }).toList(),
                             ),
                             const SizedBox(height: 12),
                             ElevatedButton.icon(

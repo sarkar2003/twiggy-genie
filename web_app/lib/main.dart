@@ -3,13 +3,13 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'chat/voice_controller.dart';
 import 'core/api_client.dart';
 import 'core/theme.dart';
 import 'firebase_options.dart';
 import 'group/group_order_screen.dart';
+import 'settings/settings_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +33,7 @@ class TwiggyGenieApp extends StatelessWidget {
           final groupId = name.substring('/group/'.length);
           return MaterialPageRoute(builder: (_) => GroupOrderScreen(groupId: groupId, api: sharedApi));
         }
-        return MaterialPageRoute(builder: (_) => const TwiggyWorkspaceScreen());
+        return MaterialPageRoute(builder: (_) => TwiggyWorkspaceScreen(api: sharedApi));
       },
     );
   }
@@ -48,14 +48,15 @@ class _ChatEntry {
 }
 
 class TwiggyWorkspaceScreen extends StatefulWidget {
-  const TwiggyWorkspaceScreen({super.key});
+  final TwiggyApiClient api;
+  const TwiggyWorkspaceScreen({super.key, required this.api});
 
   @override
   State<TwiggyWorkspaceScreen> createState() => _TwiggyWorkspaceScreenState();
 }
 
 class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
-  final TwiggyApiClient _api = TwiggyApiClient();
+  TwiggyApiClient get _api => widget.api;
   final VoiceController _voice = VoiceController();
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
@@ -74,10 +75,17 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   List<dynamic> _orders = [];
   Map<String, dynamic> _context = {};
 
+  // Editable profile form state
   String _city = 'Bengaluru';
   String _diet = 'veg';
   final Set<String> _allergens = {'peanut'};
-  int _budget = 500;
+  final int _budget = 500;
+
+  // Last-applied profile snapshot (used to detect unsaved edits)
+  String _appliedCity = 'Bengaluru';
+  String _appliedDiet = 'veg';
+  Set<String> _appliedAllergens = {'peanut'};
+
   String? _sessionId;
   bool _connecting = true;
   String? _connectionError;
@@ -86,6 +94,12 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   static const _cities = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
   static const _diets = ['veg', 'jain', 'eggetarian', 'nonveg'];
   static const _allAllergens = ['peanut', 'tree_nut', 'dairy', 'egg', 'soy', 'gluten', 'shellfish'];
+
+  bool get _hasUnappliedProfileChanges {
+    if (_city != _appliedCity || _diet != _appliedDiet) return true;
+    if (_allergens.length != _appliedAllergens.length) return true;
+    return !_allergens.containsAll(_appliedAllergens);
+  }
 
   @override
   void initState() {
@@ -116,8 +130,48 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     super.dispose();
   }
 
-  /// Connects in the background without blocking the chat UI behind a fullscreen shimmer.
-  Future<void> _bootstrap() async {
+  void _promptApplyRequired() {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: TwiggyTheme.surface,
+        behavior: SnackBarBehavior.floating,
+        content: const Row(
+          children: [
+            Icon(LucideIcons.alertCircle, color: TwiggyTheme.primary, size: 18),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Press "Apply" in Profile & Guardrails to save your changes before continuing.',
+                style: TextStyle(color: TwiggyTheme.textPrimary),
+              ),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'APPLY NOW',
+          textColor: TwiggyTheme.gold,
+          onPressed: _applyProfile,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _applyProfile() async {
+    _appliedCity = _city;
+    _appliedDiet = _diet;
+    _appliedAllergens = Set<String>.from(_allergens);
+    _sessionId = null; // fresh genie session with updated guardrails
+    await _bootstrap(forceNewEvalToken: _firebaseUser == null);
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Profile applied: $_city • ${_diet.toUpperCase()} • Blocked: ${_allergens.isEmpty ? "none" : _allergens.join(", ")}')),
+      );
+    }
+  }
+
+  Future<void> _bootstrap({bool forceNewEvalToken = false}) async {
     setState(() {
       _connecting = true;
       _connectionError = null;
@@ -125,15 +179,13 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     try {
       if (_firebaseUser != null) {
         final idTok = await _firebaseUser!.getIdToken();
-        if (idTok != null) {
-          _api.bearerToken = idTok;
-        }
+        if (idTok != null) _api.bearerToken = idTok;
       }
-      if (_api.bearerToken == null || _firebaseUser == null) {
+      if (forceNewEvalToken || _api.bearerToken == null) {
         await _api.mintSessionToken(
-          diet: _diet,
-          allergens: _allergens.toList(),
-          city: _city,
+          diet: _appliedDiet,
+          allergens: _appliedAllergens.toList(),
+          city: _appliedCity,
           budget: _budget,
         );
       }
@@ -164,6 +216,10 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   }
 
   Future<void> _sendMessage(String text) async {
+    if (_hasUnappliedProfileChanges) {
+      _promptApplyRequired();
+      return;
+    }
     final trimmed = text.trim();
     if (trimmed.isEmpty || _streaming) return;
     _inputCtrl.clear();
@@ -356,137 +412,32 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
       setState(() => _firebaseUser = null);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Signed out. Switched to guest session.')));
     }
-    await _bootstrap();
+    await _bootstrap(forceNewEvalToken: true);
   }
 
-  Future<void> _openMcpModal() async {
-    final token = await _api.mintPersonalMcpToken() ?? _api.bearerToken ?? '';
-    final mcpUrl = '${_api.baseUrl}/mcp';
-    final snippet = const JsonEncoder.withIndent('  ').convert({
-      'mcpServers': {
-        'twiggy-genie': {
-          'url': mcpUrl,
-          'headers': {'Authorization': 'Bearer $token'},
-        }
-      }
-    });
-    if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: TwiggyTheme.surface,
-        title: const Row(
-          children: [
-            Icon(LucideIcons.keyRound, color: TwiggyTheme.gold, size: 20),
-            SizedBox(width: 8),
-            Text('Connect External AI via MCP'),
-          ],
+  void _openSettings() {
+    if (_hasUnappliedProfileChanges) {
+      _promptApplyRequired();
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          api: _api,
+          activeRestaurantId: _cart['restaurant_id']?.toString(),
         ),
-        content: SizedBox(
-          width: 480,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Use this Bearer token in Cursor, Claude Desktop, or MCP Inspector to order food via Twiggy\'s /mcp server. '
-                'Items added by external AI tools sync directly into your live cart.',
-                style: TextStyle(fontSize: 13, color: TwiggyTheme.muted),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: TwiggyTheme.surfaceAlt, borderRadius: BorderRadius.circular(8)),
-                child: SelectableText(snippet, style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold)),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: token));
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bearer token copied')));
-            },
-            child: const Text('Copy Token'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: snippet));
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('MCP JSON config copied')));
-            },
-            child: const Text('Copy MCP Config'),
-          ),
-        ],
       ),
     );
   }
 
-  Future<void> _openGroupOrderModal() async {
-    final restId = (_cart['restaurant_id'] ?? 'R001').toString();
-    try {
-      final res = await _api.createGroupOrder(restId);
-      final sharePath = res['share_path']?.toString() ?? '/#/group/demo';
-      final fullUrl = '${Uri.base.origin}$sharePath';
-      final routeName = sharePath.startsWith('/#') ? sharePath.substring(2) : sharePath;
-      if (!mounted) return;
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: TwiggyTheme.surface,
-          title: const Row(
-            children: [
-              Icon(LucideIcons.users, color: TwiggyTheme.gold, size: 20),
-              SizedBox(width: 8),
-              Text('Shared Group Order Created'),
-            ],
-          ),
-          content: SizedBox(
-            width: 460,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Share this link with friends to order together from restaurant $restId. '
-                  'Each friend sets their own diet & allergens and adds dishes live via Firestore.',
-                  style: const TextStyle(fontSize: 13, color: TwiggyTheme.muted),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: TwiggyTheme.surfaceAlt, borderRadius: BorderRadius.circular(8)),
-                  child: SelectableText(fullUrl, style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: fullUrl));
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Group share link copied')));
-              },
-              child: const Text('Copy Link'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).pushNamed(routeName);
-              },
-              child: const Text('Open Group Room'),
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Group order error: $e')));
-      }
-    }
+  /// Wraps any region outside the Profile & Guardrails card so taps while dirty trigger the Apply SnackBar.
+  Widget _guardOutsideProfile(Widget child) {
+    if (!_hasUnappliedProfileChanges) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _promptApplyRequired,
+      child: AbsorbPointer(child: Opacity(opacity: 0.55, child: child)),
+    );
   }
 
   @override
@@ -516,7 +467,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                     const Icon(LucideIcons.cloudSun, color: TwiggyTheme.gold, size: 14),
                     const SizedBox(width: 6),
                     Text(
-                      '$_city • ${_context['tempC']}°C • ${_context['mealSlot']}',
+                      '$_appliedCity • ${_context['tempC']}°C • ${_context['mealSlot']}',
                       style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold),
                     ),
                   ],
@@ -527,7 +478,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         actions: [
           if (_firebaseUser == null)
             TextButton.icon(
-              onPressed: _openAuthDialog,
+              onPressed: _hasUnappliedProfileChanges ? _promptApplyRequired : _openAuthDialog,
               icon: const Icon(LucideIcons.logIn, size: 16, color: TwiggyTheme.textPrimary),
               label: const Text('Sign In', style: TextStyle(color: TwiggyTheme.textPrimary)),
             )
@@ -543,25 +494,17 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 ),
                 IconButton(
                   tooltip: 'Sign Out',
-                  onPressed: _signOut,
+                  onPressed: _hasUnappliedProfileChanges ? _promptApplyRequired : _signOut,
                   icon: const Icon(LucideIcons.logOut, size: 16, color: TwiggyTheme.muted),
                 ),
               ],
             ),
           Tooltip(
-            message: 'Start a shared group order link for friends',
+            message: 'Group Order Links & Remote MCP Token',
             child: TextButton.icon(
-              onPressed: _openGroupOrderModal,
-              icon: const Icon(LucideIcons.users, size: 16, color: TwiggyTheme.muted),
-              label: const Text('Group Order', style: TextStyle(color: TwiggyTheme.muted)),
-            ),
-          ),
-          Tooltip(
-            message: 'Get personal MCP Bearer token for Cursor / Claude Desktop / MCP Inspector',
-            child: TextButton.icon(
-              onPressed: _openMcpModal,
-              icon: const Icon(LucideIcons.keyRound, size: 16, color: TwiggyTheme.gold),
-              label: const Text('MCP Token', style: TextStyle(color: TwiggyTheme.gold)),
+              onPressed: _openSettings,
+              icon: const Icon(LucideIcons.settings, size: 16, color: TwiggyTheme.gold),
+              label: const Text('Settings', style: TextStyle(color: TwiggyTheme.gold)),
             ),
           ),
           const SizedBox(width: 12),
@@ -609,7 +552,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                   child: isWide
                       ? Row(
                           children: [
-                            Expanded(flex: 65, child: _buildChatTheater()),
+                            Expanded(flex: 65, child: _guardOutsideProfile(_buildChatTheater())),
                             const SizedBox(width: 16),
                             Expanded(flex: 35, child: _buildSidebar()),
                           ],
@@ -742,17 +685,20 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         Expanded(
           child: TextField(
             controller: _inputCtrl,
+            enabled: !_hasUnappliedProfileChanges,
             onSubmitted: _sendMessage,
             decoration: InputDecoration(
-              hintText: _voice.listening
-                  ? (_voice.liveTranscript.isEmpty ? 'Listening (${_voice.localeId})...' : _voice.liveTranscript)
-                  : 'Order in English or Hinglish...',
+              hintText: _hasUnappliedProfileChanges
+                  ? 'Press Apply in Profile & Guardrails first...'
+                  : (_voice.listening
+                      ? (_voice.liveTranscript.isEmpty ? 'Listening (${_voice.localeId})...' : _voice.liveTranscript)
+                      : 'Order in English or Hinglish...'),
             ),
           ),
         ),
         const SizedBox(width: 8),
         ElevatedButton.icon(
-          onPressed: _streaming ? null : () => _sendMessage(_inputCtrl.text),
+          onPressed: (_streaming || _hasUnappliedProfileChanges) ? null : () => _sendMessage(_inputCtrl.text),
           icon: const Icon(LucideIcons.send, size: 16),
           label: const Text('Send'),
         ),
@@ -762,112 +708,180 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
 
   Widget _buildSidebar() {
     final items = (_cart['items'] as List<dynamic>?) ?? [];
+    final dirty = _hasUnappliedProfileChanges;
+
     return ListView(
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(LucideIcons.slidersHorizontal, size: 16, color: TwiggyTheme.gold),
-                    const SizedBox(width: 8),
-                    const Text('Profile & Guardrails', style: TextStyle(fontWeight: FontWeight.w700)),
-                    const Spacer(),
-                    TextButton(onPressed: _bootstrap, child: const Text('Apply')),
-                  ],
-                ),
+        // Profile & Guardrails Card (remains interactive while dirty, highlighted with Apply prompt)
+        Container(
+          decoration: BoxDecoration(
+            color: TwiggyTheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: dirty ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.16),
+              width: dirty ? 1.8 : 1,
+            ),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(LucideIcons.slidersHorizontal, size: 16, color: dirty ? TwiggyTheme.primary : TwiggyTheme.gold),
+                  const SizedBox(width: 8),
+                  const Text('Profile & Guardrails', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const Spacer(),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: dirty ? TwiggyTheme.primary : TwiggyTheme.surfaceAlt,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    ),
+                    onPressed: dirty ? _applyProfile : null,
+                    child: Text(dirty ? 'Apply Changes' : 'Applied', style: const TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              if (dirty) ...[
                 const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _city,
-                  decoration: const InputDecoration(labelText: 'City', isDense: true),
-                  items: _cities.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                  onChanged: (v) => setState(() => _city = v ?? _city),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _diet,
-                  decoration: const InputDecoration(labelText: 'Diet', isDense: true),
-                  items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
-                  onChanged: (v) => setState(() => _diet = v ?? _diet),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: _allAllergens
-                      .map((a) => FilterChip(
-                            label: Text(a, style: TwiggyTheme.mono(size: 11)),
-                            selected: _allergens.contains(a),
-                            selectedColor: TwiggyTheme.primary.withValues(alpha: 0.3),
-                            onSelected: (sel) => setState(() => sel ? _allergens.add(a) : _allergens.remove(a)),
-                          ))
-                      .toList(),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: TwiggyTheme.primary.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Unsaved changes — press "Apply Changes" to update guardrails and unlock chat.',
+                    style: TextStyle(fontSize: 11, color: TwiggyTheme.textPrimary),
+                  ),
                 ),
               ],
-            ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _city,
+                decoration: const InputDecoration(labelText: 'Delivery City', isDense: true),
+                items: _cities.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                onChanged: (v) => setState(() => _city = v ?? _city),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: _diet,
+                decoration: const InputDecoration(labelText: 'Dietary Preference (Hard Guardrail)', isDense: true),
+                items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
+                onChanged: (v) => setState(() => _diet = v ?? _diet),
+              ),
+              const SizedBox(height: 12),
+              const Row(
+                children: [
+                  Icon(LucideIcons.ban, size: 14, color: TwiggyTheme.primary),
+                  SizedBox(width: 6),
+                  Text('Blocked Allergens (Strictly Excluded)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'Red X = blocked. Genie will refuse any dish containing selected allergens.',
+                style: TextStyle(fontSize: 11, color: TwiggyTheme.muted.withValues(alpha: 0.75)),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _allAllergens.map((a) {
+                  final blocked = _allergens.contains(a);
+                  return FilterChip(
+                    showCheckmark: false,
+                    avatar: Icon(
+                      blocked ? LucideIcons.x : LucideIcons.plus,
+                      size: 13,
+                      color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted,
+                    ),
+                    label: Text(
+                      a.replaceAll('_', ' '),
+                      style: TwiggyTheme.mono(
+                        size: 11,
+                        color: blocked ? TwiggyTheme.textPrimary : TwiggyTheme.muted,
+                      ),
+                    ),
+                    selected: blocked,
+                    backgroundColor: TwiggyTheme.surfaceAlt,
+                    selectedColor: TwiggyTheme.primary.withValues(alpha: 0.25),
+                    side: BorderSide(
+                      color: blocked ? TwiggyTheme.primary : TwiggyTheme.muted.withValues(alpha: 0.25),
+                    ),
+                    onSelected: (sel) => setState(() => sel ? _allergens.add(a) : _allergens.remove(a)),
+                  );
+                }).toList(),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(LucideIcons.shoppingBag, size: 16, color: TwiggyTheme.primary),
-                    const SizedBox(width: 8),
-                    const Text('Live Cart', style: TextStyle(fontWeight: FontWeight.w700)),
-                    const Spacer(),
-                    Text('Rs.${_cart['subtotal_rupees'] ?? 0}', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (items.isEmpty)
-                  Text('Cart is empty. Ask Genie to add dishes.', style: TextStyle(color: TwiggyTheme.muted.withValues(alpha: 0.7)))
-                else
-                  ...items.map((it) => ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('${it['dishName']} x${it['quantity']}'),
-                        trailing: Text('Rs.${it['unitPrice']}', style: TwiggyTheme.mono(size: 12)),
-                      )),
-              ],
-            ),
-          ),
-        ),
-        if (_orders.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Row(
+        // Cart & Orders are guarded when profile changes haven't been applied yet
+        _guardOutsideProfile(
+          Column(
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(LucideIcons.truck, size: 16, color: TwiggyTheme.gold),
-                      SizedBox(width: 8),
-                      Text('Active Orders', style: TextStyle(fontWeight: FontWeight.w700)),
+                      Row(
+                        children: [
+                          const Icon(LucideIcons.shoppingBag, size: 16, color: TwiggyTheme.primary),
+                          const SizedBox(width: 8),
+                          const Text('Live Cart', style: TextStyle(fontWeight: FontWeight.w700)),
+                          const Spacer(),
+                          Text('Rs.${_cart['subtotal_rupees'] ?? 0}', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (items.isEmpty)
+                        Text('Cart is empty. Ask Genie to add dishes.', style: TextStyle(color: TwiggyTheme.muted.withValues(alpha: 0.7)))
+                      else
+                        ...items.map((it) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('${it['dishName']} x${it['quantity']}'),
+                              trailing: Text('Rs.${it['unitPrice']}', style: TwiggyTheme.mono(size: 12)),
+                            )),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  ..._orders.take(3).map((o) => ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('${o['restaurant_name']} (${o['order_id']})'),
-                        subtitle: Text('${o['status']} • ETA ${o['remaining_eta_minutes']} min', style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold)),
-                        trailing: Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12)),
-                      )),
-                ],
+                ),
               ),
-            ),
+              if (_orders.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(LucideIcons.truck, size: 16, color: TwiggyTheme.gold),
+                            SizedBox(width: 8),
+                            Text('Active Orders', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ..._orders.take(3).map((o) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('${o['restaurant_name']} (${o['order_id']})'),
+                              subtitle: Text('${o['status']} • ETA ${o['remaining_eta_minutes']} min', style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold)),
+                              trailing: Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12)),
+                            )),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
+        ),
       ],
     );
   }
