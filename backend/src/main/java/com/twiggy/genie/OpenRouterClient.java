@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.util.*;
@@ -20,8 +21,8 @@ public class OpenRouterClient {
 
     public OpenRouterClient(
             @Value("${twiggy.openrouter.api-key:}") String apiKey,
-            @Value("${twiggy.openrouter.model:nvidia/nemotron-3.5-super-vl:free}") String model,
-            @Value("${twiggy.openrouter.base-url:https://openrouter.ai/api/v1}") String baseUrl
+            @Value("${twiggy.openrouter.model:openai/gpt-oss-120b}") String model,
+            @Value("${twiggy.openrouter.base-url:https://api.groq.com/openai/v1}") String baseUrl
     ) {
         this.apiKey = apiKey;
         this.model = model;
@@ -40,7 +41,7 @@ public class OpenRouterClient {
     public LlmResponse chat(List<Map<String, Object>> messages, List<Map<String, Object>> tools) {
         if (apiKey == null || apiKey.isBlank()) {
             return new LlmResponse(
-                    "OPENROUTER_API_KEY is not configured on the server. Set OPENROUTER_API_KEY in .env or Space Secrets.",
+                    "LLM API key is not configured on the server. Set GROQ_API_KEY (or OPENROUTER_API_KEY) in environment variables.",
                     List.of(), 0, 0, 0.0
             );
         }
@@ -52,15 +53,7 @@ public class OpenRouterClient {
         payload.put("temperature", 0.2);
         payload.put("max_tokens", 1024);
 
-        String raw = restClient.post()
-                .uri("/chat/completions")
-                .header("Authorization", "Bearer " + apiKey)
-                .header("HTTP-Referer", "https://twiggy-genie.web.app")
-                .header("X-Title", "Twiggy Genie")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(payload)
-                .retrieve()
-                .body(String.class);
+        String raw = executeWithRateLimitRetry(payload);
 
         try {
             JsonNode root = mapper.readTree(raw);
@@ -84,7 +77,30 @@ public class OpenRouterClient {
             double cost = usage.path("cost").asDouble(0.0);
             return new LlmResponse(content, calls, pt, ct, cost);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to parse OpenRouter response: " + e.getMessage(), e);
+            throw new RuntimeException("Failed to parse LLM response: " + e.getMessage(), e);
         }
+    }
+
+    private String executeWithRateLimitRetry(Map<String, Object> payload) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                var req = restClient.post()
+                        .uri("/chat/completions")
+                        .header("Authorization", "Bearer " + apiKey)
+                        .contentType(MediaType.APPLICATION_JSON);
+                if (baseUrl != null && baseUrl.contains("openrouter")) {
+                    req = req.header("HTTP-Referer", "https://twiggy-genie-b0d39.web.app")
+                            .header("X-Title", "Twiggy Genie");
+                }
+                return req.body(payload).retrieve().body(String.class);
+            } catch (HttpClientErrorException.TooManyRequests e) {
+                if (attempt == 0) {
+                    try { Thread.sleep(3_500L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                } else {
+                    throw e;
+                }
+            }
+        }
+        throw new RuntimeException("Rate limit retries exhausted");
     }
 }
