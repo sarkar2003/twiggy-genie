@@ -44,7 +44,8 @@ public class EvalTokenController {
             Diet diet = Diet.parse(req.diet());
             City city = City.parse(req.city());
             List<String> allergens = Allergen.normalizeAll(req.allergens());
-            UserProfile user = UserProfile.newEval(city, diet, allergens, req.budget());
+            Integer budget = (req.budget() != null && req.budget() > 0) ? req.budget() : null;
+            UserProfile user = UserProfile.newEval(city, diet, allergens, budget);
             store.saveUser(user);
             String token = jwtService.sign(user.id(), Duration.ofDays(7));
             return ResponseEntity.ok(Map.of("token", token, "user_id", user.id()));

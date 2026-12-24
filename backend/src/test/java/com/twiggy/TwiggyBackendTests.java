@@ -58,7 +58,17 @@ class TwiggyBackendTests {
         // Preview returns confirmation_id and flags over_budget against custom user budget
         Map<String, Object> preview = commerce.previewOrder(user, null, null);
         assertEquals(true, preview.get("over_budget"));
-        String cid = preview.get("confirmation_id").toString();
+
+        // Clearing budget to null removes the over_budget warning
+        UserProfile noBudgetUser = new UserProfile(
+                user.id(), user.firebaseUid(), user.email(), user.name(),
+                user.city(), user.address(), user.lat(), user.lng(),
+                user.diet(), user.allergens(), null, user.isEval(), user.createdAt()
+        );
+        store.saveUser(noBudgetUser);
+        Map<String, Object> previewNoBudget = commerce.previewOrder(noBudgetUser, null, null);
+        assertEquals(false, previewNoBudget.get("over_budget"));
+        String cid = previewNoBudget.get("confirmation_id").toString();
         assertNotNull(cid);
 
         // Bogus confirmation_id must fail

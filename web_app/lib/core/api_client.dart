@@ -53,11 +53,17 @@ class TwiggyApiClient {
             'diet': diet,
             'allergens': allergens,
             'city': city,
-            if (budget != null) 'budget': budget,
+            if (budget != null && budget > 0) 'budget': budget else 'clear_budget': true,
           }),
         )
         .timeout(_reqTimeout);
     if (res.statusCode >= 400) throw Exception('Profile update failed: ${res.body}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>?> getProfile() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/profile'), headers: _headers()).timeout(_reqTimeout);
+    if (res.statusCode >= 400) return null;
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 

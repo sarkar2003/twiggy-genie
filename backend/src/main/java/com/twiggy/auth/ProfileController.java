@@ -23,7 +23,10 @@ public class ProfileController {
         this.jwtService = jwtService;
     }
 
-    public record ProfileUpdateRequest(String name, String city, String address, String diet, List<String> allergens, Integer budget) {}
+    public record ProfileUpdateRequest(
+            String name, String city, String address, String diet,
+            List<String> allergens, Integer budget, Boolean clear_budget
+    ) {}
 
     @GetMapping("/profile")
     public UserProfile getProfile(Authentication auth) {
@@ -38,7 +41,15 @@ public class ProfileController {
         List<String> allergens = req.allergens() != null ? Allergen.normalizeAll(req.allergens()) : current.allergens();
         String addr = req.address() != null && !req.address().isBlank() ? req.address().trim() : c.defaultAddress();
         String name = req.name() != null && !req.name().isBlank() ? req.name().trim() : current.name();
-        Integer budget = req.budget() != null ? req.budget() : current.budget();
+
+        Integer budget;
+        if (Boolean.TRUE.equals(req.clear_budget()) || (req.budget() != null && req.budget() <= 0)) {
+            budget = null; // explicitly cleared: no budget limit
+        } else if (req.budget() != null) {
+            budget = req.budget();
+        } else {
+            budget = current.budget();
+        }
 
         UserProfile updated = new UserProfile(
                 current.id(), current.firebaseUid(), current.email(), name,

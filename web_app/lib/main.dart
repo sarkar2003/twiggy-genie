@@ -120,11 +120,39 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         final idToken = await u.getIdToken();
         if (idToken != null) {
           _api.bearerToken = idToken;
+          await _loadProfileFromServer();
           await _refreshData();
         }
       }
     });
     _bootstrap();
+  }
+
+  Future<void> _loadProfileFromServer() async {
+    final p = await _api.getProfile().catchError((_) => null);
+    if (p == null || !mounted) return;
+    final city = p['city']?.toString();
+    final diet = p['diet']?.toString().toLowerCase();
+    final rawAllergens = (p['allergens'] as List<dynamic>?)?.map((e) => e.toString()).toSet() ?? <String>{};
+    final rawBudget = p['budget'];
+    final int? parsedBudget = rawBudget is num && rawBudget > 0 ? rawBudget.toInt() : null;
+    setState(() {
+      if (city != null && _cities.contains(city)) {
+        _city = city;
+        _appliedCity = city;
+      }
+      if (diet != null && _diets.contains(diet)) {
+        _diet = diet;
+        _appliedDiet = diet;
+      }
+      _allergens
+        ..clear()
+        ..addAll(rawAllergens);
+      _appliedAllergens = Set<String>.from(rawAllergens);
+      _budget = parsedBudget;
+      _appliedBudget = parsedBudget;
+      _budgetCtrl.text = parsedBudget == null ? '' : parsedBudget.toString();
+    });
   }
 
   @override
@@ -173,19 +201,15 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
       _appliedBudget = _budget;
       _sessionId = null; // fresh genie session with updated guardrails
       if (_firebaseUser != null) {
-        try {
-          final idTok = await _firebaseUser!.getIdToken();
-          if (idTok != null) _api.bearerToken = idTok;
-          await _api.updateProfile(
-            diet: _appliedDiet,
-            allergens: _appliedAllergens.toList(),
-            city: _appliedCity,
-            budget: _appliedBudget,
-          );
-          await _refreshData();
-        } catch (_) {
-          await _bootstrap(forceNewEvalToken: false);
-        }
+        final idTok = await _firebaseUser!.getIdToken();
+        if (idTok != null) _api.bearerToken = idTok;
+        await _api.updateProfile(
+          diet: _appliedDiet,
+          allergens: _appliedAllergens.toList(),
+          city: _appliedCity,
+          budget: _appliedBudget,
+        );
+        await _refreshData();
       } else {
         await _bootstrap(forceNewEvalToken: true);
       }
@@ -839,8 +863,9 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 ),
                 onChanged: (v) {
                   final trimmed = v.trim();
+                  final parsed = trimmed.isEmpty ? null : int.tryParse(trimmed);
                   setState(() {
-                    _budget = trimmed.isEmpty ? null : int.tryParse(trimmed);
+                    _budget = (parsed != null && parsed > 0) ? parsed : null;
                   });
                 },
               ),
