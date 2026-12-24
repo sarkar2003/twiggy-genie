@@ -36,6 +36,7 @@ def stream_chat(client: httpx.Client, api_base: str, headers: dict, message: str
 
     with client.stream("POST", f"{api_base}/api/chat/stream", headers=headers, json=payload, timeout=120.0) as resp:
         resp.raise_for_status()
+        resp.encoding = "utf-8"
         for line in resp.iter_lines():
             if not line:
                 continue
