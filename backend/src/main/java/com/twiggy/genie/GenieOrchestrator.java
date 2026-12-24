@@ -37,6 +37,9 @@ public class GenieOrchestrator {
     @SuppressWarnings("unchecked")
     public void handleTurn(UserProfile user, String sessionId, String userText, SseEmitter emitter) {
         try {
+            // Flush SSE headers immediately so Render/Cloudflare proxies never buffer or timeout
+            emitter.send(SseEmitter.event().name("start").data(Map.of("session_id", sessionId)));
+
             Map<String, Object> session = store.findChatSession(sessionId).orElseGet(() -> {
                 Map<String, Object> s = new LinkedHashMap<>();
                 s.put("sessionId", sessionId);

@@ -11,7 +11,9 @@ AI-powered food ordering platform built for **India AI Open (Round 2)** featurin
 
 ## Live URLs
 - **Web App (Firebase Hosting):** https://twiggy-genie-b0d39.web.app
-- **API & MCP Server (Render Free Docker):** `https://<your-render-service>.onrender.com`
+- **API & MCP Server (Render Free Docker):** https://twiggy-genie-api-wp5t.onrender.com
+- **Health Check:** https://twiggy-genie-api-wp5t.onrender.com/healthz
+- **MCP Endpoint:** `https://twiggy-genie-api-wp5t.onrender.com/mcp`
 
 ---
 
@@ -26,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File .\run-local.ps1
 
 ### 2. Get a Test Token (Required Contract)
 ```bash
-curl -X POST https://<your-render-service>.onrender.com/api/eval/token \
+curl -X POST https://twiggy-genie-api-wp5t.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # Returns: {"token":"eyJ...","user_id":"eval_..."}
@@ -41,7 +43,7 @@ Use the returned token as `Authorization: Bearer <token>` for `/mcp` and all `/a
   {
     "mcpServers": {
       "twiggy-genie": {
-        "url": "https://<your-render-service>.onrender.com/mcp",
+        "url": "https://twiggy-genie-api-wp5t.onrender.com/mcp",
         "headers": { "Authorization": "Bearer <YOUR_TOKEN>" }
       }
     }
@@ -49,7 +51,7 @@ Use the returned token as `Authorization: Bearer <token>` for `/mcp` and all `/a
   ```
 - **Claude Desktop (`mcp-remote`):**
   ```bash
-  npx mcp-remote https://<your-render-service>.onrender.com/mcp --header "Authorization: Bearer <YOUR_TOKEN>"
+  npx mcp-remote https://twiggy-genie-api-wp5t.onrender.com/mcp --header "Authorization: Bearer <YOUR_TOKEN>"
   ```
 
 ### 4. Run Flutter Web (via FVM)
@@ -61,7 +63,7 @@ fvm flutter run -d chrome --dart-define=API_BASE=http://localhost:7860
 
 ### 5. Run M6 Evaluation Suite
 ```bash
-python evals/run_evals.py --api-base https://<your-render-service>.onrender.com --limit 10 --delay 3.5 --resume
+python evals/run_evals.py --api-base https://twiggy-genie-api-wp5t.onrender.com --limit 10 --delay 3.5 --resume
 ```
 
 ---
@@ -70,11 +72,11 @@ python evals/run_evals.py --api-base https://<your-render-service>.onrender.com 
 1. **Backend + MCP + Genie on Render (Free Tier, 512 MB RAM, 750 hrs/mo):**
    - Push this repo to a **public** GitHub repository (ensure `.env` and `*firebase-adminsdk*.json` are NOT committed).
    - In Render → **New + → Blueprint** (uses `render.yaml`) or **Web Service** (Docker, Root Directory: `backend`), select **Free** plan, and set `OPENROUTER_API_KEY` and `FIREBASE_SERVICE_ACCOUNT_JSON`.
-   - Point a free monitor (e.g. `cron-job.org` or `UptimeRobot`) at `GET https://<your-render-service>.onrender.com/healthz` every 10 minutes during grading to avoid cold starts.
+   - Point a free monitor (e.g. `cron-job.org` or `UptimeRobot`) at `GET https://twiggy-genie-api-wp5t.onrender.com/healthz` every 10 minutes during grading to avoid cold starts.
 2. **Frontend on Firebase Hosting (`twiggy-genie-b0d39`, Spark Free Tier):**
    ```powershell
    cd web_app
-   fvm flutter build web --release --dart-define=API_BASE=https://<your-render-service>.onrender.com
+   fvm flutter build web --release --dart-define=API_BASE=https://twiggy-genie-api-wp5t.onrender.com
    cd ..
    firebase deploy --only hosting,firestore
    ```
