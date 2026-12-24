@@ -323,7 +323,10 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     if (trimmed.isEmpty || _streaming) return;
     _inputCtrl.clear();
 
-    if (_api.bearerToken == null) {
+    if (_firebaseUser != null) {
+      final freshTok = await _firebaseUser!.getIdToken();
+      if (freshTok != null) _api.bearerToken = freshTok;
+    } else if (_api.bearerToken == null) {
       await _bootstrap();
     }
 
@@ -993,13 +996,25 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                       const SizedBox(height: 8),
                       if (items.isEmpty)
                         Text('Cart is empty. Ask Genie to add dishes.', style: TextStyle(color: TwiggyTheme.muted.withValues(alpha: 0.7)))
-                      else
+                      else ...[
                         ...items.map((it) => ListTile(
                               dense: true,
                               contentPadding: EdgeInsets.zero,
                               title: Text('${it['dishName']} x${it['quantity']}'),
                               trailing: Text('Rs.${it['unitPrice']}', style: TwiggyTheme.mono(size: 12)),
                             )),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: (_streaming || _isProfileLocked)
+                                ? null
+                                : () => _sendMessage('Preview and place my current cart order'),
+                            icon: const Icon(LucideIcons.checkCircle, size: 15),
+                            label: const Text('Preview & Place Order'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
