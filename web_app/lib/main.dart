@@ -548,17 +548,21 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 ),
               ],
             ),
-          TextButton.icon(
-            tooltip: 'Start a shared group order link for friends',
-            onPressed: _openGroupOrderModal,
-            icon: const Icon(LucideIcons.users, size: 16, color: TwiggyTheme.muted),
-            label: const Text('Group Order', style: TextStyle(color: TwiggyTheme.muted)),
+          Tooltip(
+            message: 'Start a shared group order link for friends',
+            child: TextButton.icon(
+              onPressed: _openGroupOrderModal,
+              icon: const Icon(LucideIcons.users, size: 16, color: TwiggyTheme.muted),
+              label: const Text('Group Order', style: TextStyle(color: TwiggyTheme.muted)),
+            ),
           ),
-          TextButton.icon(
-            tooltip: 'Get personal MCP Bearer token for Cursor / Claude Desktop / MCP Inspector',
-            onPressed: _openMcpModal,
-            icon: const Icon(LucideIcons.keyRound, size: 16, color: TwiggyTheme.gold),
-            label: const Text('MCP Token', style: TextStyle(color: TwiggyTheme.gold)),
+          Tooltip(
+            message: 'Get personal MCP Bearer token for Cursor / Claude Desktop / MCP Inspector',
+            child: TextButton.icon(
+              onPressed: _openMcpModal,
+              icon: const Icon(LucideIcons.keyRound, size: 16, color: TwiggyTheme.gold),
+              label: const Text('MCP Token', style: TextStyle(color: TwiggyTheme.gold)),
+            ),
           ),
           const SizedBox(width: 12),
         ],
