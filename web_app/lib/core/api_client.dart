@@ -19,19 +19,46 @@ class TwiggyApiClient {
     required String diet,
     required List<String> allergens,
     required String city,
-    int budget = 500,
+    int? budget,
   }) async {
     final res = await http
         .post(
           Uri.parse('$baseUrl/api/eval/token'),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'diet': diet, 'allergens': allergens, 'city': city, 'budget': budget}),
+          body: jsonEncode({
+            'diet': diet,
+            'allergens': allergens,
+            'city': city,
+            if (budget != null) 'budget': budget,
+          }),
         )
         .timeout(_reqTimeout);
     if (res.statusCode >= 400) throw Exception('Auth failed: ${res.body}');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     bearerToken = data['token'] as String;
     return bearerToken!;
+  }
+
+  Future<Map<String, dynamic>> updateProfile({
+    required String diet,
+    required List<String> allergens,
+    required String city,
+    int? budget,
+  }) async {
+    final res = await http
+        .put(
+          Uri.parse('$baseUrl/api/profile'),
+          headers: _headers(),
+          body: jsonEncode({
+            'diet': diet,
+            'allergens': allergens,
+            'city': city,
+            if (budget != null) 'budget': budget,
+          }),
+        )
+        .timeout(_reqTimeout);
+    if (res.statusCode >= 400) throw Exception('Profile update failed: ${res.body}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   Future<String?> mintPersonalMcpToken() async {

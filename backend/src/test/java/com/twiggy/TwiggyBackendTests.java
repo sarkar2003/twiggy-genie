@@ -48,15 +48,16 @@ class TwiggyBackendTests {
 
     @Test
     void fullOrderFlowAndBogusConfirmationRejected() {
-        UserProfile user = UserProfile.newEval(City.parse("Bengaluru"), Diet.VEG, List.of("peanut"), 500);
+        UserProfile user = UserProfile.newEval(City.parse("Bengaluru"), Diet.VEG, List.of("peanut"), 300);
         store.saveUser(user);
 
-        // Add D0001 (Mysore Masala Dosa, veg, no allergens, R001)
+        // Add D0001 (Mysore Masala Dosa, veg, no allergens, R001, Rs.343 -> exceeds custom budget 300)
         Map<String, Object> cart = commerce.addToCart(user, "D0001", 1, false);
         assertEquals(343, cart.get("subtotal_rupees"));
 
-        // Preview returns confirmation_id
+        // Preview returns confirmation_id and flags over_budget against custom user budget
         Map<String, Object> preview = commerce.previewOrder(user, null, null);
+        assertEquals(true, preview.get("over_budget"));
         String cid = preview.get("confirmation_id").toString();
         assertNotNull(cid);
 

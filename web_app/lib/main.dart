@@ -60,6 +60,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   TwiggyApiClient get _api => widget.api;
   final VoiceController _voice = VoiceController();
   final TextEditingController _inputCtrl = TextEditingController();
+  final TextEditingController _budgetCtrl = TextEditingController(text: '500');
   final ScrollController _scrollCtrl = ScrollController();
 
   StreamSubscription<User?>? _authSub;
@@ -80,12 +81,13 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   String _city = 'Bengaluru';
   String _diet = 'veg';
   final Set<String> _allergens = {'peanut'};
-  final int _budget = 500;
+  int? _budget = 500;
 
   // Last-applied profile snapshot (used to detect unsaved edits)
   String _appliedCity = 'Bengaluru';
   String _appliedDiet = 'veg';
   Set<String> _appliedAllergens = {'peanut'};
+  int? _appliedBudget = 500;
 
   String? _sessionId;
   bool _connecting = true;
@@ -97,7 +99,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   static const _allAllergens = ['peanut', 'tree_nut', 'dairy', 'egg', 'soy', 'gluten', 'shellfish'];
 
   bool get _hasUnappliedProfileChanges {
-    if (_city != _appliedCity || _diet != _appliedDiet) return true;
+    if (_city != _appliedCity || _diet != _appliedDiet || _budget != _appliedBudget) return true;
     if (_allergens.length != _appliedAllergens.length) return true;
     return !_allergens.containsAll(_appliedAllergens);
   }
@@ -127,6 +129,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   void dispose() {
     _authSub?.cancel();
     _inputCtrl.dispose();
+    _budgetCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -162,12 +165,34 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     _appliedCity = _city;
     _appliedDiet = _diet;
     _appliedAllergens = Set<String>.from(_allergens);
+    _appliedBudget = _budget;
     _sessionId = null; // fresh genie session with updated guardrails
-    await _bootstrap(forceNewEvalToken: _firebaseUser == null);
+    if (_firebaseUser != null) {
+      try {
+        final idTok = await _firebaseUser!.getIdToken();
+        if (idTok != null) _api.bearerToken = idTok;
+        await _api.updateProfile(
+          diet: _appliedDiet,
+          allergens: _appliedAllergens.toList(),
+          city: _appliedCity,
+          budget: _appliedBudget,
+        );
+        await _refreshData();
+      } catch (_) {
+        await _bootstrap(forceNewEvalToken: false);
+      }
+    } else {
+      await _bootstrap(forceNewEvalToken: true);
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      final budgetText = _appliedBudget == null ? 'No limit' : 'Rs.$_appliedBudget';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Profile applied: $_city • ${_diet.toUpperCase()} • Blocked: ${_allergens.isEmpty ? "none" : _allergens.join(", ")}')),
+        SnackBar(
+          content: Text(
+            'Profile applied: $_city • ${_diet.toUpperCase()} • Budget: $budgetText • Blocked: ${_allergens.isEmpty ? "none" : _allergens.join(", ")}',
+          ),
+        ),
       );
     }
   }
@@ -187,7 +212,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           diet: _appliedDiet,
           allergens: _appliedAllergens.toList(),
           city: _appliedCity,
-          budget: _budget,
+          budget: _appliedBudget,
         );
       }
       await _refreshData();
@@ -773,6 +798,22 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 decoration: const InputDecoration(labelText: 'Dietary Preference (Hard Guardrail)', isDense: true),
                 items: _diets.map((d) => DropdownMenuItem(value: d, child: Text(d.toUpperCase()))).toList(),
                 onChanged: (v) => setState(() => _diet = v ?? _diet),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _budgetCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Budget in Rs. (Optional, e.g. 500)',
+                  hintText: 'Leave blank for no limit',
+                  isDense: true,
+                ),
+                onChanged: (v) {
+                  final trimmed = v.trim();
+                  setState(() {
+                    _budget = trimmed.isEmpty ? null : int.tryParse(trimmed);
+                  });
+                },
               ),
               const SizedBox(height: 12),
               const Row(
