@@ -112,6 +112,28 @@ class TwiggyApiClient {
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
+  Stream<Map<String, dynamic>> streamOrderEvents() async* {
+    if (bearerToken == null) return;
+    final req = http.Request('GET', Uri.parse('$baseUrl/api/orders/events'))
+      ..headers.addAll(_headers());
+    final client = http.Client();
+    try {
+      final resp = await client.send(req);
+      if (resp.statusCode >= 400) return;
+      await for (final line in resp.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.startsWith('data:')) {
+          final raw = line.substring(5).trim();
+          if (raw.isEmpty) continue;
+          try {
+            yield jsonDecode(raw) as Map<String, dynamic>;
+          } catch (_) {}
+        }
+      }
+    } finally {
+      client.close();
+    }
+  }
+
   Stream<({String event, Map<String, dynamic> data})> streamChat(String message, {String? sessionId}) async* {
     final req = http.Request('POST', Uri.parse('$baseUrl/api/chat/stream'))
       ..headers.addAll(_headers())

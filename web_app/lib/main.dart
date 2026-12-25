@@ -65,6 +65,8 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   final ScrollController _scrollCtrl = ScrollController();
 
   StreamSubscription<User?>? _authSub;
+  StreamSubscription<Map<String, dynamic>>? _orderSseSub;
+  final Map<String, String> _lastOrderStatus = {};
   User? _firebaseUser;
 
   final List<_ChatEntry> _messages = [
@@ -161,10 +163,55 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   @override
   void dispose() {
     _authSub?.cancel();
+    _orderSseSub?.cancel();
     _inputCtrl.dispose();
     _budgetCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  /// Subscribes to GET /api/orders/events SSE so Active Orders and the Chat Timeline update live (G3).
+  void _restartOrderSse() {
+    _orderSseSub?.cancel();
+    if (_api.bearerToken == null || !mounted) return;
+    _orderSseSub = _api.streamOrderEvents().listen(
+      (evt) {
+        if (!mounted) return;
+        final oid = evt['order_id']?.toString();
+        final status = evt['status']?.toString();
+        if (oid == null || status == null) return;
+
+        final prev = _lastOrderStatus[oid];
+        _lastOrderStatus[oid] = status;
+
+        setState(() {
+          final idx = _orders.indexWhere((o) => o['order_id'] == oid);
+          if (idx >= 0) {
+            _orders[idx] = evt;
+          } else {
+            _orders = [evt, ..._orders];
+          }
+          // Push a live status bubble into chat when an order transitions status (G3)
+          if (prev != null && prev != status) {
+            _messages.add(_ChatEntry(
+              isUser: false,
+              text: 'Live Order Update (${evt['restaurant_name']} • $oid): Status changed to $status • ETA ${evt['remaining_eta_minutes']} min.',
+            ));
+          }
+        });
+        if (prev != null && prev != status) _scrollToBottom();
+      },
+      onDone: () {
+        if (mounted && _api.bearerToken != null) {
+          Future.delayed(const Duration(seconds: 3), _restartOrderSse);
+        }
+      },
+      onError: (_) {
+        if (mounted && _api.bearerToken != null) {
+          Future.delayed(const Duration(seconds: 5), _restartOrderSse);
+        }
+      },
+    );
   }
 
   void _promptApplyRequired() {
@@ -311,7 +358,13 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
       _context = results[0] as Map<String, dynamic>;
       _cart = results[1] as Map<String, dynamic>;
       _orders = results[2] as List<dynamic>;
+      for (final o in _orders) {
+        final oid = o['order_id']?.toString();
+        final st = o['status']?.toString();
+        if (oid != null && st != null) _lastOrderStatus[oid] = st;
+      }
     });
+    _restartOrderSse();
   }
 
   Future<void> _sendMessage(String text) async {
@@ -1029,19 +1082,60 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                       children: [
                         const Row(
                           children: [
-                            Icon(LucideIcons.truck, size: 16, color: TwiggyTheme.gold),
-                            SizedBox(width: 8),
-                            Text('Active Orders', style: TextStyle(fontWeight: FontWeight.w700)),
+                            Icon(LucideIcons.radio, size: 15, color: TwiggyTheme.primary),
+                            SizedBox(width: 6),
+                            Text('Live Order Tracker (SSE)', style: TextStyle(fontWeight: FontWeight.w700)),
                           ],
                         ),
                         const SizedBox(height: 8),
-                        ..._orders.take(3).map((o) => ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text('${o['restaurant_name']} (${o['order_id']})'),
-                              subtitle: Text('${o['status']} • ETA ${o['remaining_eta_minutes']} min', style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold)),
-                              trailing: Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12)),
-                            )),
+                        ..._orders.take(3).map((o) {
+                          final status = (o['status'] ?? 'PLACED').toString();
+                          final stepIdx = switch (status) {
+                            'PLACED' => 1,
+                            'ACCEPTED' => 2,
+                            'PREPARING' => 3,
+                            'OUT_FOR_DELIVERY' => 4,
+                            'DELIVERED' => 5,
+                            _ => 0,
+                          };
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${o['restaurant_name']} (${o['order_id']})',
+                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                      ),
+                                    ),
+                                    Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '$status • ETA ${o['remaining_eta_minutes']} min',
+                                  style: TwiggyTheme.mono(
+                                    size: 11,
+                                    color: status == 'CANCELLED' ? TwiggyTheme.primary : TwiggyTheme.gold,
+                                  ),
+                                ),
+                                if (stepIdx > 0) ...[
+                                  const SizedBox(height: 6),
+                                  LinearProgressIndicator(
+                                    value: stepIdx / 5.0,
+                                    backgroundColor: TwiggyTheme.surfaceAlt,
+                                    color: status == 'DELIVERED' ? TwiggyTheme.gold : TwiggyTheme.primary,
+                                    minHeight: 5,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        }),
                       ],
                     ),
                   ),
