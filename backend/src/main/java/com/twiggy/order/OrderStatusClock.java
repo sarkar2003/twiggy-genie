@@ -42,6 +42,7 @@ public class OrderStatusClock {
         out.put("status", st.name());
         out.put("restaurant_id", order.restaurantId());
         out.put("restaurant_name", order.restaurantName());
+        out.put("items", order.items());
         out.put("total_rupees", order.totalRupees());
         out.put("delivery_address", order.deliveryAddress());
         out.put("remaining_eta_minutes", remainingEtaMinutes(order, now));

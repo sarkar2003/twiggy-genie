@@ -1109,6 +1109,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                 const SizedBox(height: 8),
                 ...activeOrders.take(3).map((o) {
                   final status = (o['status'] ?? 'PLACED').toString();
+                  final itemsText = _formatOrderItems(o['items']);
                   final stepIdx = switch (status) {
                     'PLACED' => 1,
                     'ACCEPTED' => 2,
@@ -1133,6 +1134,10 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                           ],
                         ),
                         const SizedBox(height: 4),
+                        if (itemsText.isNotEmpty) ...[
+                          Text(itemsText, style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.textPrimary)),
+                          const SizedBox(height: 3),
+                        ],
                         Text(
                           '$status • ETA ${o['remaining_eta_minutes']} min',
                           style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold),
@@ -1170,6 +1175,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
             children: pastOrders.take(5).map((o) {
               final status = (o['status'] ?? '').toString();
               final delivered = status == 'DELIVERED';
+              final itemsText = _formatOrderItems(o['items']);
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -1179,13 +1185,31 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                   color: delivered ? TwiggyTheme.gold : TwiggyTheme.primary,
                 ),
                 title: Text('${o['restaurant_name']} (${o['order_id']})', style: const TextStyle(fontSize: 13)),
-                subtitle: Text(status, style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted)),
-                trailing: Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12)),
+                subtitle: Text(
+                  itemsText.isEmpty ? status : '$itemsText\n$status',
+                  style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted),
+                ),
+                isThreeLine: itemsText.isNotEmpty,
+                trailing: Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
               );
             }).toList(),
           ),
         ),
       ],
     ];
+  }
+
+  String _formatOrderItems(dynamic rawItems) {
+    if (rawItems is! List || rawItems.isEmpty) return '';
+    return rawItems
+        .map((it) {
+          if (it is Map) {
+            final name = it['dishName'] ?? it['dish_name'] ?? it['dishId'] ?? 'Dish';
+            final qty = it['quantity'] ?? 1;
+            return '$name x$qty';
+          }
+          return it.toString();
+        })
+        .join(', ');
   }
 }
