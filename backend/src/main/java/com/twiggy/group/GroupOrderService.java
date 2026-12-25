@@ -207,10 +207,17 @@ public class GroupOrderService {
         if (!g.hostUid().equals(host.id())) {
             throw new GuardrailException("FORBIDDEN", "Only the host can checkout this group order.", List.of());
         }
+        Restaurant r = catalog.findRestaurant(g.restaurantId()).orElseThrow();
+        if (!r.isOpen()) {
+            throw new GuardrailException("RESTAURANT_CLOSED", "Restaurant " + r.name() + " is closed.", List.of());
+        }
         Map<String, Integer> mergedQty = new LinkedHashMap<>();
         Map<String, CartModels.CartItem> itemMeta = new HashMap<>();
         for (GroupOrderModels.ParticipantEntry p : g.participants().values()) {
+            UserProfile participantProfile = UserProfile.ephemeral(g.city(), Diet.parse(p.diet()), Allergen.normalizeAll(p.allergens()));
             for (CartModels.CartItem it : p.items()) {
+                Dish d = catalog.findDish(it.dishId()).orElseThrow();
+                guardrails.validateDish(participantProfile, r, d);
                 mergedQty.merge(it.dishId(), it.quantity(), Integer::sum);
                 itemMeta.put(it.dishId(), it);
             }
@@ -230,7 +237,21 @@ public class GroupOrderService {
                 GroupOrderModels.GroupStatus.LOCKED, g.participants(), g.createdAt()
         );
         store.saveGroupOrder(locked);
-        return commerce.previewOrder(host, null, null);
+        return commerce.previewGroupOrder(host, g.groupId());
+    }
+
+    public Map<String, Object> placeGroupOrder(UserProfile host, String groupId, String confirmationId, boolean highValueConfirmed) {
+        GroupOrderModels.GroupOrder g = get(groupId);
+        if (!g.hostUid().equals(host.id())) {
+            throw new GuardrailException("FORBIDDEN", "Only the host can place this group order.", List.of());
+        }
+        Map<String, Object> placed = commerce.placeOrder(host, confirmationId, highValueConfirmed, groupId);
+        GroupOrderModels.GroupOrder done = new GroupOrderModels.GroupOrder(
+                g.groupId(), g.hostUid(), g.restaurantId(), g.restaurantName(), g.city(),
+                GroupOrderModels.GroupStatus.PLACED, g.participants(), g.createdAt()
+        );
+        store.saveGroupOrder(done);
+        return placed;
     }
 
     private static String sha256(String input) {

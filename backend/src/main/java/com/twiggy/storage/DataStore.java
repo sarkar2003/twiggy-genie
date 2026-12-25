@@ -10,9 +10,14 @@ import java.util.Map;
 import java.util.Optional;
 
 public interface DataStore {
+    record LocalCredential(String email, String passwordHash, String userId) {}
+
     void saveUser(UserProfile user);
     Optional<UserProfile> findUserById(String id);
     Optional<UserProfile> findUserByFirebaseUid(String firebaseUid);
+
+    void saveLocalCredential(LocalCredential cred);
+    Optional<LocalCredential> findLocalCredentialByEmail(String email);
 
     void saveCart(CartModels.Cart cart);
     CartModels.Cart getCart(String userId);

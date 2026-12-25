@@ -1,7 +1,6 @@
 package com.twiggy.genie;
 
 import com.twiggy.profile.UserProfile;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -20,7 +19,7 @@ public class ChatController {
 
     public record ChatRequest(String message, String session_id) {}
 
-    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PostMapping(value = "/stream", produces = "text/event-stream;charset=UTF-8")
     public SseEmitter streamChat(Authentication auth, @RequestBody ChatRequest req) {
         UserProfile user = (UserProfile) auth.getPrincipal();
         String sessionId = (req.session_id() == null || req.session_id().isBlank())

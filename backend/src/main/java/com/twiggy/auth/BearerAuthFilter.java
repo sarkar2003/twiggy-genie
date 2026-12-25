@@ -39,6 +39,8 @@ public class BearerAuthFilter extends OncePerRequestFilter {
         if ("OPTIONS".equalsIgnoreCase(req.getMethod())) return true;
         return path.equals("/healthz")
                 || path.equals("/api/eval/token")
+                || path.equals("/api/auth/signup")
+                || path.equals("/api/auth/login")
                 || (path.startsWith("/api/groups/") && path.endsWith("/public"));
     }
 

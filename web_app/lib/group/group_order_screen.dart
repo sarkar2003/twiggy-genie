@@ -46,6 +46,7 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
   bool _loadingMenu = true;
   String? _menuError;
   String? _addingDishId;
+  bool _checkingOutGroup = false;
   bool _streaming = false;
   String? _sessionId;
   String? _statusMsg;
@@ -281,6 +282,124 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
       }
     } finally {
       if (mounted) setState(() => _addingDishId = null);
+    }
+  }
+
+  Future<void> _checkoutGroupOrder() async {
+    if (_checkingOutGroup) return;
+    setState(() {
+      _checkingOutGroup = true;
+      _statusMsg = null;
+      _statusIsError = false;
+    });
+    try {
+      final preview = await widget.api.checkoutGroupOrder(widget.groupId);
+      if (!mounted) return;
+      final cid = preview['confirmation_id']?.toString() ?? '';
+      final total = preview['total_rupees'] ?? 0;
+      final eta = preview['eta_minutes'] ?? 0;
+      final address = preview['delivery_address'] ?? '';
+      final requiresDouble = preview['requires_double_confirm'] == true;
+      final warnings = (preview['warnings'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [];
+
+      bool confirmedStep1 = false;
+      bool placing = false;
+      String? dialogErr;
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            backgroundColor: TwiggyTheme.surface,
+            title: const Row(
+              children: [
+                Icon(LucideIcons.checkCircle, color: TwiggyTheme.gold, size: 20),
+                SizedBox(width: 8),
+                Text('Confirm Group Order'),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Restaurant: $_restaurantName', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Text('Total: Rs.$total • ETA: $eta min', style: TwiggyTheme.mono(size: 13, color: TwiggyTheme.gold)),
+                  const SizedBox(height: 4),
+                  Text('Delivery to: $address', style: const TextStyle(fontSize: 13, color: TwiggyTheme.muted)),
+                  const SizedBox(height: 6),
+                  Text('Confirmation ID: $cid', style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted)),
+                  for (final w in warnings) ...[
+                    const SizedBox(height: 8),
+                    Text(w, style: const TextStyle(fontSize: 12, color: TwiggyTheme.primary)),
+                  ],
+                  if (requiresDouble && confirmedStep1) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Second Confirmation Required (> Rs.2,000): Please confirm one more time to place this group order.',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: TwiggyTheme.gold),
+                    ),
+                  ],
+                  if (dialogErr != null) ...[
+                    const SizedBox(height: 8),
+                    Text(dialogErr!, style: const TextStyle(fontSize: 12, color: TwiggyTheme.primary)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: placing ? null : () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: placing
+                    ? null
+                    : () async {
+                        if (requiresDouble && !confirmedStep1) {
+                          setDialogState(() => confirmedStep1 = true);
+                          return;
+                        }
+                        setDialogState(() {
+                          placing = true;
+                          dialogErr = null;
+                        });
+                        try {
+                          final placed = await widget.api.placeGroupOrder(
+                            widget.groupId,
+                            cid,
+                            highValueConfirmed: requiresDouble && confirmedStep1,
+                          );
+                          if (!mounted) return;
+                          Navigator.of(ctx).pop();
+                          setState(() {
+                            _statusMsg = 'Group order placed (${placed['order_id']}) • Status: ${placed['status']} • ETA ${placed['remaining_eta_minutes']} min.';
+                            _statusIsError = false;
+                          });
+                          await _fetchGroupSnapshotHttp();
+                        } catch (e) {
+                          setDialogState(() {
+                            placing = false;
+                            dialogErr = e.toString();
+                          });
+                        }
+                      },
+                child: Text(placing
+                    ? 'Placing...'
+                    : (requiresDouble && !confirmedStep1 ? 'Confirm (Step 1 of 2)' : 'Place Group Order')),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusMsg = 'Checkout failed: $e';
+          _statusIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checkingOutGroup = false);
     }
   }
 
@@ -784,6 +903,20 @@ class _GroupOrderScreenState extends State<GroupOrderScreen> {
                   ),
                 );
               }),
+            if (_isHost && participants.isNotEmpty && _liveGroupData?['status']?.toString() != 'PLACED') ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _checkingOutGroup ? null : _checkoutGroupOrder,
+                  icon: const Icon(LucideIcons.checkCircle, size: 15),
+                  label: Text(_checkingOutGroup ? 'Preparing Preview...' : 'Host Checkout & Place Group Order'),
+                ),
+              ),
+            ] else if (_liveGroupData?['status']?.toString() == 'PLACED') ...[
+              const SizedBox(height: 8),
+              Text('Group order has been placed!', style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
+            ],
           ],
         ),
       ),

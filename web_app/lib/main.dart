@@ -23,30 +23,6 @@ Future<void> main() async {
 class TwiggyGenieApp extends StatelessWidget {
   const TwiggyGenieApp({super.key});
 
-  Widget _shimmerBox({required double height, double? width, double radius = 8}) {
-    return Shimmer.fromColors(
-      baseColor: TwiggyTheme.surface,
-      highlightColor: const Color(0xFF333333),
-      child: Container(
-        height: height,
-        width: width ?? double.infinity,
-        decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(radius)),
-      ),
-    );
-  }
-
-  Widget _buildSidebarShimmer() {
-    return ListView(
-      children: [
-        _shimmerBox(height: 290),
-        const SizedBox(height: 12),
-        _shimmerBox(height: 130),
-        const SizedBox(height: 12),
-        _shimmerBox(height: 90),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -86,6 +62,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   final VoiceController _voice = VoiceController();
   final TextEditingController _inputCtrl = TextEditingController();
   final TextEditingController _budgetCtrl = TextEditingController(text: '500');
+  final TextEditingController _addressCtrl = TextEditingController(text: 'MG Road, Bengaluru');
   final ScrollController _scrollCtrl = ScrollController();
 
   StreamSubscription<User?>? _authSub;
@@ -106,12 +83,14 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
 
   // Editable profile form state
   String _city = 'Bengaluru';
+  String _address = 'MG Road, Bengaluru';
   String _diet = 'veg';
   final Set<String> _allergens = {'peanut'};
   int? _budget = 500;
 
   // Last-applied profile snapshot (used to detect unsaved edits)
   String _appliedCity = 'Bengaluru';
+  String _appliedAddress = 'MG Road, Bengaluru';
   String _appliedDiet = 'veg';
   Set<String> _appliedAllergens = {'peanut'};
   int? _appliedBudget = 500;
@@ -123,11 +102,19 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   bool _streaming = false;
 
   static const _cities = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
+  static const _defaultCityAddress = {
+    'Bengaluru': 'MG Road, Bengaluru',
+    'Mumbai': 'Bandra West, Mumbai',
+    'Delhi': 'Connaught Place, Delhi',
+    'Hyderabad': 'Banjara Hills, Hyderabad',
+    'Pune': 'FC Road, Pune',
+    'Chennai': 'T. Nagar, Chennai',
+  };
   static const _diets = ['veg', 'jain', 'eggetarian', 'nonveg'];
   static const _allAllergens = ['peanut', 'tree_nut', 'dairy', 'egg', 'soy', 'gluten', 'shellfish'];
 
   bool get _hasUnappliedProfileChanges {
-    if (_city != _appliedCity || _diet != _appliedDiet || _budget != _appliedBudget) return true;
+    if (_city != _appliedCity || _address.trim() != _appliedAddress.trim() || _diet != _appliedDiet || _budget != _appliedBudget) return true;
     if (_allergens.length != _appliedAllergens.length) return true;
     return !_allergens.containsAll(_appliedAllergens);
   }
@@ -161,6 +148,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     final p = await _api.getProfile().catchError((_) => null);
     if (p == null || !mounted) return;
     final city = p['city']?.toString();
+    final address = p['address']?.toString();
     final diet = p['diet']?.toString().toLowerCase();
     final rawAllergens = (p['allergens'] as List<dynamic>?)?.map((e) => e.toString()).toSet() ?? <String>{};
     final rawBudget = p['budget'];
@@ -169,6 +157,11 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
       if (city != null && _cities.contains(city)) {
         _city = city;
         _appliedCity = city;
+      }
+      if (address != null && address.isNotEmpty) {
+        _address = address;
+        _appliedAddress = address;
+        _addressCtrl.text = address;
       }
       if (diet != null && _diets.contains(diet)) {
         _diet = diet;
@@ -190,6 +183,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     _orderSseSub?.cancel();
     _inputCtrl.dispose();
     _budgetCtrl.dispose();
+    _addressCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -290,6 +284,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     if (_applyingProfile) return;
     setState(() => _applyingProfile = true);
     final nextCity = _city;
+    final nextAddress = _address.trim().isEmpty ? (_defaultCityAddress[nextCity] ?? nextCity) : _address.trim();
     final nextDiet = _diet;
     final nextAllergens = Set<String>.from(_allergens);
     final nextBudget = _budget;
@@ -303,6 +298,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           allergens: nextAllergens.toList(),
           city: nextCity,
           budget: nextBudget,
+          address: nextAddress,
         );
         await _refreshData();
       } else {
@@ -311,11 +307,15 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           allergens: nextAllergens.toList(),
           city: nextCity,
           budget: nextBudget,
+          address: nextAddress,
         );
         await _refreshData();
       }
       // Commit applied state ONLY after the server call has completely finished
       _appliedCity = nextCity;
+      _appliedAddress = nextAddress;
+      _address = nextAddress;
+      _addressCtrl.text = nextAddress;
       _appliedDiet = nextDiet;
       _appliedAllergens = nextAllergens;
       _appliedBudget = nextBudget;
@@ -649,6 +649,18 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
   Widget build(BuildContext context) {
     final isWide = MediaQuery.of(context).size.width >= 768;
     return Scaffold(
+      endDrawer: isWide
+          ? null
+          : Drawer(
+              backgroundColor: TwiggyTheme.bg,
+              width: 340,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: _connecting ? _buildSidebarShimmer() : _buildSidebar(),
+                ),
+              ),
+            ),
       appBar: AppBar(
         backgroundColor: TwiggyTheme.bg,
         surfaceTintColor: Colors.transparent,
@@ -714,6 +726,14 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
               label: const Text('Additional Features', style: TextStyle(color: TwiggyTheme.gold)),
             ),
           ),
+          if (!isWide)
+            Builder(
+              builder: (ctx) => IconButton(
+                tooltip: 'Profile, Cart & Orders',
+                onPressed: () => Scaffold.of(ctx).openEndDrawer(),
+                icon: const Icon(LucideIcons.slidersHorizontal, size: 18, color: TwiggyTheme.gold),
+              ),
+            ),
           const SizedBox(width: 12),
         ],
       ),
@@ -895,7 +915,14 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         ),
         IconButton(
           tooltip: 'Voice Input (${_voice.localeId})',
-          onPressed: () => _voice.toggleListen(onFinal: _sendMessage),
+          onPressed: () async {
+            final started = await _voice.toggleListen(onFinal: _sendMessage);
+            if (!started && mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Voice input unavailable in this browser or microphone permission denied.')),
+              );
+            }
+          },
           icon: Icon(
             _voice.listening ? LucideIcons.micOff : LucideIcons.mic,
             color: _voice.listening ? TwiggyTheme.primary : TwiggyTheme.muted,
@@ -1021,7 +1048,26 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                         initialValue: _city,
                         decoration: const InputDecoration(labelText: 'Delivery City', isDense: true),
                         items: _cities.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                        onChanged: (v) => setState(() => _city = v ?? _city),
+                        onChanged: (v) {
+                          if (v == null || v == _city) return;
+                          final nextDef = _defaultCityAddress[v] ?? v;
+                          setState(() {
+                            _city = v;
+                            _address = nextDef;
+                            _addressCtrl.text = nextDef;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _addressCtrl,
+                        enabled: !_applyingProfile,
+                        decoration: const InputDecoration(
+                          labelText: 'Delivery Address',
+                          hintText: 'Street, locality, city',
+                          isDense: true,
+                        ),
+                        onChanged: (v) => setState(() => _address = v),
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(

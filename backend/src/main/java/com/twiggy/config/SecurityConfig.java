@@ -24,7 +24,14 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/healthz", "/api/eval/token", "/api/groups/*/public", "/api/groups/*/menu/public").permitAll()
+                        .requestMatchers(
+                                "/healthz",
+                                "/api/eval/token",
+                                "/api/auth/signup",
+                                "/api/auth/login",
+                                "/api/groups/*/public",
+                                "/api/groups/*/menu/public"
+                        ).permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(bearerAuthFilter, UsernamePasswordAuthenticationFilter.class)
@@ -34,16 +41,10 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
-        cfg.setAllowedOriginPatterns(List.of(
-                "http://localhost:*",
-                "http://127.0.0.1:*",
-                "https://*.web.app",
-                "https://*.firebaseapp.com",
-                "https://*.onrender.com",
-                "https://*.koyeb.app"
-        ));
+        cfg.setAllowedOriginPatterns(List.of("*"));
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         cfg.setAllowedHeaders(List.of("*"));
+        cfg.setExposedHeaders(List.of("Mcp-Session-Id", "MCP-Protocol-Version", "WWW-Authenticate"));
         cfg.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource src = new UrlBasedCorsConfigurationSource();
         src.registerCorsConfiguration("/**", cfg);

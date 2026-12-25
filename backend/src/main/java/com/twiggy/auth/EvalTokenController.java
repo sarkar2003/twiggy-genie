@@ -26,7 +26,7 @@ public class EvalTokenController {
         this.rateLimiter = rateLimiter;
     }
 
-    public record EvalProfileRequest(String diet, List<String> allergens, String city, Integer budget) {}
+    public record EvalProfileRequest(String diet, List<String> allergens, String city, Number budget, String address) {}
 
     @GetMapping("/healthz")
     public Map<String, Object> health() {
@@ -34,18 +34,29 @@ public class EvalTokenController {
     }
 
     @PostMapping("/api/eval/token")
-    public ResponseEntity<?> mintEvalToken(@RequestBody EvalProfileRequest req, HttpServletRequest http) {
-        String ip = http.getRemoteAddr() == null ? "unknown" : http.getRemoteAddr();
-        if (!rateLimiter.allow("eval:" + ip, 120)) {
+    public ResponseEntity<?> mintEvalToken(@RequestBody(required = false) EvalProfileRequest req, HttpServletRequest http) {
+        String forwarded = http.getHeader("X-Forwarded-For");
+        String ip = (forwarded != null && !forwarded.isBlank())
+                ? forwarded.split(",")[0].trim()
+                : (http.getRemoteAddr() == null ? "unknown" : http.getRemoteAddr());
+        if (!rateLimiter.allow("eval:" + ip, 300)) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Map.of("error", "Rate limit exceeded"));
         }
         try {
-            Diet diet = Diet.parse(req.diet());
-            City city = City.parse(req.city());
-            List<String> allergens = Allergen.normalizeAll(req.allergens());
-            Integer budget = (req.budget() != null && req.budget() > 0) ? req.budget() : null;
+            EvalProfileRequest r = req == null ? new EvalProfileRequest(null, null, null, null, null) : req;
+            Diet diet = Diet.parse(r.diet());
+            City city = City.parse(r.city());
+            List<String> allergens = Allergen.normalizeAll(r.allergens());
+            Integer budget = (r.budget() != null && r.budget().intValue() > 0) ? r.budget().intValue() : null;
             UserProfile user = UserProfile.newEval(city, diet, allergens, budget);
+            if (r.address() != null && !r.address().isBlank()) {
+                user = new UserProfile(
+                        user.id(), user.firebaseUid(), user.email(), user.name(),
+                        user.city(), r.address().trim(), user.lat(), user.lng(),
+                        user.diet(), user.allergens(), user.budget(), user.isEval(), user.createdAt()
+                );
+            }
             store.saveUser(user);
             String token = jwtService.sign(user.id(), Duration.ofDays(7));
             return ResponseEntity.ok(Map.of("token", token, "user_id", user.id()));

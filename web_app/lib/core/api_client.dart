@@ -20,6 +20,7 @@ class TwiggyApiClient {
     required List<String> allergens,
     required String city,
     int? budget,
+    String? address,
   }) async {
     final res = await http
         .post(
@@ -30,6 +31,7 @@ class TwiggyApiClient {
             'allergens': allergens,
             'city': city,
             if (budget != null) 'budget': budget,
+            if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
           }),
         )
         .timeout(_reqTimeout);
@@ -44,6 +46,7 @@ class TwiggyApiClient {
     required List<String> allergens,
     required String city,
     int? budget,
+    String? address,
   }) async {
     final res = await http
         .put(
@@ -53,6 +56,7 @@ class TwiggyApiClient {
             'diet': diet,
             'allergens': allergens,
             'city': city,
+            if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
             if (budget != null && budget > 0) 'budget': budget else 'clear_budget': true,
           }),
         )
@@ -94,6 +98,15 @@ class TwiggyApiClient {
     return jsonDecode(res.body) as List<dynamic>;
   }
 
+  Future<List<Map<String, dynamic>>> searchRestaurants({bool openOnly = true}) async {
+    final res = await http
+        .get(Uri.parse('$baseUrl/api/restaurants?openOnly=$openOnly'), headers: _headers())
+        .timeout(_reqTimeout);
+    if (res.statusCode >= 400) return [];
+    final list = jsonDecode(res.body) as List<dynamic>;
+    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
   Future<Map<String, dynamic>> getActiveGroupOrder() async {
     final res = await http.get(Uri.parse('$baseUrl/api/groups/active'), headers: _headers()).timeout(_reqTimeout);
     if (res.statusCode >= 400) return {'active': false};
@@ -106,6 +119,33 @@ class TwiggyApiClient {
           Uri.parse('$baseUrl/api/groups'),
           headers: _headers(),
           body: jsonEncode({'restaurant_id': restaurantId}),
+        )
+        .timeout(_reqTimeout);
+    if (res.statusCode >= 400) throw Exception(res.body);
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> checkoutGroupOrder(String groupId) async {
+    final res = await http
+        .post(Uri.parse('$baseUrl/api/groups/$groupId/checkout'), headers: _headers())
+        .timeout(_reqTimeout);
+    if (res.statusCode >= 400) throw Exception(res.body);
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> placeGroupOrder(
+    String groupId,
+    String confirmationId, {
+    bool highValueConfirmed = false,
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/groups/$groupId/place'),
+          headers: _headers(),
+          body: jsonEncode({
+            'confirmation_id': confirmationId,
+            'high_value_confirmed': highValueConfirmed,
+          }),
         )
         .timeout(_reqTimeout);
     if (res.statusCode >= 400) throw Exception(res.body);

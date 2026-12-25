@@ -3,7 +3,8 @@ package com.twiggy.order;
 import com.twiggy.context.WeatherContextService;
 import com.twiggy.profile.UserProfile;
 import com.twiggy.storage.DataStore;
-import org.springframework.http.MediaType;
+import jakarta.annotation.PreDestroy;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 @RestController
@@ -24,6 +26,11 @@ public class OrderController {
     private final WeatherContextService weather;
     private final DataStore store;
     private final OrderStatusClock clock;
+    private final ScheduledExecutorService sseScheduler = Executors.newScheduledThreadPool(2, r -> {
+        Thread t = new Thread(r, "twiggy-order-sse");
+        t.setDaemon(true);
+        return t;
+    });
 
     public OrderController(CommerceService commerce, WeatherContextService weather, DataStore store, OrderStatusClock clock) {
         this.commerce = commerce;
@@ -32,9 +39,17 @@ public class OrderController {
         this.clock = clock;
     }
 
+    @PreDestroy
+    public void shutdown() {
+        sseScheduler.shutdownNow();
+    }
+
     @ExceptionHandler(GuardrailException.class)
     public ResponseEntity<Map<String, Object>> handleGuardrail(GuardrailException ex) {
-        return ResponseEntity.badRequest().body(ex.toPayload());
+        HttpStatus status = ex.code() != null && ex.code().startsWith("FORBIDDEN")
+                ? HttpStatus.FORBIDDEN
+                : HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status).body(ex.toPayload());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -53,12 +68,21 @@ public class OrderController {
             Authentication auth,
             @RequestParam(required = false) String query,
             @RequestParam(required = false) String cuisine,
+            @RequestParam(required = false) Boolean vegOnly,
+            @RequestParam(required = false) Boolean veg,
+            @RequestParam(required = false) Boolean jainOnly,
+            @RequestParam(required = false) Integer maxPrice,
             @RequestParam(required = false) Integer maxPriceBand,
             @RequestParam(required = false) Double minRating,
             @RequestParam(required = false) Integer maxEtaMinutes,
-            @RequestParam(defaultValue = "true") boolean openOnly
+            @RequestParam(defaultValue = "true") boolean openOnly,
+            @RequestParam(required = false) String city
     ) {
-        return commerce.searchRestaurants((UserProfile) auth.getPrincipal(), query, cuisine, maxPriceBand, minRating, maxEtaMinutes, openOnly);
+        Boolean effectiveVeg = vegOnly != null ? vegOnly : veg;
+        return commerce.searchRestaurants(
+                (UserProfile) auth.getPrincipal(), query, cuisine, effectiveVeg, jainOnly,
+                maxPrice, maxPriceBand, minRating, maxEtaMinutes, openOnly, city
+        );
     }
 
     @GetMapping("/restaurants/{restaurantId}/menu")
@@ -68,11 +92,15 @@ public class OrderController {
             @RequestParam(required = false) Boolean vegOnly,
             @RequestParam(required = false) Boolean jainOnly,
             @RequestParam(required = false) Integer maxPrice,
+            @RequestParam(required = false) Integer minSpiceLevel,
             @RequestParam(required = false) Integer maxSpiceLevel,
             @RequestParam(required = false) List<String> excludeAllergens,
             @RequestParam(defaultValue = "false") boolean safeOnly
     ) {
-        return commerce.getMenu((UserProfile) auth.getPrincipal(), restaurantId, vegOnly, jainOnly, maxPrice, maxSpiceLevel, excludeAllergens, safeOnly);
+        return commerce.getMenu(
+                (UserProfile) auth.getPrincipal(), restaurantId, vegOnly, jainOnly,
+                maxPrice, minSpiceLevel, maxSpiceLevel, excludeAllergens, safeOnly
+        );
     }
 
     public record CartItemRequest(String dish_id, Integer quantity, Boolean replace_cart) {}
@@ -129,14 +157,13 @@ public class OrderController {
         return commerce.favorites((UserProfile) auth.getPrincipal());
     }
 
-    @GetMapping(value = "/orders/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping(value = "/orders/events", produces = "text/event-stream;charset=UTF-8")
     public SseEmitter orderEvents(Authentication auth) {
         UserProfile user = (UserProfile) auth.getPrincipal();
         SseEmitter emitter = new SseEmitter(300_000L);
-        ScheduledExecutorService exec = Executors.newSingleThreadScheduledExecutor();
         Map<String, String> lastSeen = new HashMap<>();
 
-        var task = exec.scheduleAtFixedRate(() -> {
+        ScheduledFuture<?> task = sseScheduler.scheduleAtFixedRate(() -> {
             try {
                 Instant now = Instant.now();
                 for (OrderModels.Order o : store.findOrdersByUser(user.id())) {
@@ -148,12 +175,13 @@ public class OrderController {
                 }
             } catch (Exception e) {
                 emitter.complete();
-                exec.shutdownNow();
             }
         }, 0, 2, TimeUnit.SECONDS);
 
-        emitter.onCompletion(() -> { task.cancel(true); exec.shutdownNow(); });
-        emitter.onTimeout(() -> { task.cancel(true); exec.shutdownNow(); });
+        Runnable cleanup = () -> task.cancel(true);
+        emitter.onCompletion(cleanup);
+        emitter.onTimeout(cleanup);
+        emitter.onError(ex -> cleanup.run());
         return emitter;
     }
 }

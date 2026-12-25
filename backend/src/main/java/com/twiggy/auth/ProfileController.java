@@ -5,6 +5,7 @@ import com.twiggy.profile.City;
 import com.twiggy.profile.Diet;
 import com.twiggy.profile.UserProfile;
 import com.twiggy.storage.DataStore;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,6 +24,11 @@ public class ProfileController {
         this.jwtService = jwtService;
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, Object>> handleBadArg(IllegalArgumentException ex) {
+        return ResponseEntity.badRequest().body(Map.of("error", true, "message", ex.getMessage()));
+    }
+
     public record ProfileUpdateRequest(
             String name, String city, String address, String diet,
             List<String> allergens, Integer budget, Boolean clear_budget
@@ -37,9 +43,17 @@ public class ProfileController {
     public UserProfile updateProfile(Authentication auth, @RequestBody ProfileUpdateRequest req) {
         UserProfile current = (UserProfile) auth.getPrincipal();
         City c = req.city() != null && !req.city().isBlank() ? City.parse(req.city()) : City.parse(current.city());
+        boolean cityChanged = !c.name().equalsIgnoreCase(current.city());
         Diet d = req.diet() != null && !req.diet().isBlank() ? Diet.parse(req.diet()) : current.diet();
         List<String> allergens = req.allergens() != null ? Allergen.normalizeAll(req.allergens()) : current.allergens();
-        String addr = req.address() != null && !req.address().isBlank() ? req.address().trim() : c.defaultAddress();
+        String addr;
+        if (req.address() != null && !req.address().isBlank()) {
+            addr = req.address().trim();
+        } else if (cityChanged || current.address() == null || current.address().isBlank()) {
+            addr = c.defaultAddress();
+        } else {
+            addr = current.address();
+        }
         String name = req.name() != null && !req.name().isBlank() ? req.name().trim() : current.name();
 
         Integer budget;

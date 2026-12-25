@@ -29,6 +29,7 @@ public class HybridDataStore implements DataStore {
 
     private final Map<String, UserProfile> users = new ConcurrentHashMap<>();
     private final Map<String, String> firebaseToUid = new ConcurrentHashMap<>();
+    private final Map<String, LocalCredential> localCredentials = new ConcurrentHashMap<>();
     private final Map<String, CartModels.Cart> carts = new ConcurrentHashMap<>();
     private final Map<String, OrderModels.OrderPreview> previews = new ConcurrentHashMap<>();
     private final Map<String, OrderModels.Order> orders = new ConcurrentHashMap<>();
@@ -110,6 +111,24 @@ public class HybridDataStore implements DataStore {
             }
         }
         return Optional.empty();
+    }
+
+    @Override
+    public void saveLocalCredential(LocalCredential cred) {
+        String key = cred.email().toLowerCase(Locale.ROOT);
+        localCredentials.put(key, cred);
+        fsSet("localAuth", key, cred);
+    }
+
+    @Override
+    public Optional<LocalCredential> findLocalCredentialByEmail(String email) {
+        if (email == null || email.isBlank()) return Optional.empty();
+        String key = email.trim().toLowerCase(Locale.ROOT);
+        LocalCredential cached = localCredentials.get(key);
+        if (cached != null) return Optional.of(cached);
+        Optional<LocalCredential> loaded = fsGet("localAuth", key, LocalCredential.class);
+        loaded.ifPresent(c -> localCredentials.put(key, c));
+        return loaded;
     }
 
     @Override

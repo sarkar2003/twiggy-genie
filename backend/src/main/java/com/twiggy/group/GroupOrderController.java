@@ -92,8 +92,22 @@ public class GroupOrderController {
         );
     }
 
+    public record PlaceGroupOrderRequest(String confirmation_id, Boolean high_value_confirmed) {}
+
     @PostMapping("/{groupId}/checkout")
     public Map<String, Object> checkout(Authentication auth, @PathVariable String groupId) {
         return groupService.importAndPreview((UserProfile) auth.getPrincipal(), groupId);
+    }
+
+    @PostMapping("/{groupId}/place")
+    public Map<String, Object> place(
+            Authentication auth, @PathVariable String groupId, @RequestBody PlaceGroupOrderRequest req
+    ) {
+        return groupService.placeGroupOrder(
+                (UserProfile) auth.getPrincipal(),
+                groupId,
+                req != null ? req.confirmation_id() : null,
+                req != null && Boolean.TRUE.equals(req.high_value_confirmed())
+        );
     }
 }

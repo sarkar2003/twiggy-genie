@@ -25,13 +25,24 @@ public final class OrderModels {
             String sessionId,
             Integer issuedTurn,
             Instant expiresAt,
-            boolean used
+            boolean used,
+            String groupId
     ) {
+        public OrderPreview(
+                String confirmationId, String userId, String restaurantId, String restaurantName,
+                String cartHash, List<CartModels.CartItem> items, int totalRupees,
+                String deliveryAddress, int etaMinutes, boolean overBudget, boolean highValue,
+                String sessionId, Integer issuedTurn, Instant expiresAt, boolean used
+        ) {
+            this(confirmationId, userId, restaurantId, restaurantName, cartHash, items, totalRupees,
+                    deliveryAddress, etaMinutes, overBudget, highValue, sessionId, issuedTurn, expiresAt, used, null);
+        }
+
         public OrderPreview markUsed() {
             return new OrderPreview(
                     confirmationId, userId, restaurantId, restaurantName, cartHash, items,
                     totalRupees, deliveryAddress, etaMinutes, overBudget, highValue,
-                    sessionId, issuedTurn, expiresAt, true
+                    sessionId, issuedTurn, expiresAt, true, groupId
             );
         }
     }

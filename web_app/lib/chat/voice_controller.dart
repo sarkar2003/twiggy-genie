@@ -25,12 +25,12 @@ class VoiceController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> toggleListen({required void Function(String finalText) onFinal}) async {
+  Future<bool> toggleListen({required void Function(String finalText) onFinal}) async {
     if (listening) {
       await _stt.stop();
       listening = false;
       notifyListeners();
-      return;
+      return true;
     }
     final ok = await _stt.initialize(
       onStatus: (s) {
@@ -44,7 +44,7 @@ class VoiceController extends ChangeNotifier {
         notifyListeners();
       },
     );
-    if (!ok) return;
+    if (!ok) return false;
     listening = true;
     liveTranscript = '';
     notifyListeners();
@@ -61,12 +61,14 @@ class VoiceController extends ChangeNotifier {
         }
       },
     );
+    return true;
   }
 
   Future<void> speak(String text) async {
     if (!autoSpeak || text.trim().isEmpty) return;
     await _tts.setLanguage(localeId);
     await _tts.setSpeechRate(0.95);
+    await _tts.awaitSpeakCompletion(true);
     final chunks = text.split(RegExp(r'(?<=[.!?।])\s+'));
     for (final chunk in chunks) {
       if (chunk.trim().isEmpty) continue;

@@ -33,8 +33,12 @@ public class Guardrails {
                     catalog.safeAlternatives(r.city(), r.id(), user.diet(), user.allergens(), 3)
             );
         }
-        Set<String> blocked = new HashSet<>(user.allergens() == null ? List.of() : user.allergens());
-        List<String> hits = d.allergens().stream().filter(blocked::contains).toList();
+        Set<String> blocked = new HashSet<>(com.twiggy.profile.Allergen.normalizeAll(user.allergens()));
+        List<String> hits = d.allergens().stream()
+                .map(com.twiggy.profile.Allergen::normalize)
+                .filter(blocked::contains)
+                .distinct()
+                .toList();
         if (!hits.isEmpty()) {
             throw new GuardrailException(
                     "ALLERGEN_VIOLATION",

@@ -27,14 +27,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _groupRouteName;
   bool _creatingGroup = false;
   String? _groupError;
-
-  static const _sampleRestaurants = [
+  List<(String, String)> _restaurants = [
     ('R001', 'R001 — Chaat Hub 1 (Bengaluru)'),
-    ('R002', 'R002 — Mumbai Kitchen (Mumbai)'),
-    ('R003', 'R003 — Delhi Spice (Delhi)'),
-    ('R004', 'R004 — Hyderabad Biryani (Hyderabad)'),
-    ('R005', 'R005 — Pune Cafe (Pune)'),
-    ('R006', 'R006 — Chennai Express (Chennai)'),
+    ('R002', 'R002 — Dosa Express 2 (Mumbai)'),
+    ('R003', 'R003 — Royal Point 3 (Delhi)'),
+    ('R004', 'R004 — Royal Corner 4 (Hyderabad)'),
+    ('R005', 'R005 — Tadka Junction 5 (Pune)'),
+    ('R006', 'R006 — Sweet House 6 (Chennai)'),
   ];
 
   @override
@@ -45,6 +44,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     _loadMcpToken();
     _loadExistingGroup();
+    _loadCityRestaurants();
+  }
+
+  Future<void> _loadCityRestaurants() async {
+    try {
+      final list = await widget.api.searchRestaurants(openOnly: true);
+      if (list.isNotEmpty && mounted) {
+        final mapped = list
+            .take(12)
+            .map((r) => (
+                  r['id'].toString(),
+                  '${r['id']} — ${r['name']} (${r['cuisine']} • ${r['city']})',
+                ))
+            .toList();
+        setState(() {
+          _restaurants = mapped;
+          if (!mapped.any((e) => e.$1 == _selectedRestaurantId)) {
+            _selectedRestaurantId = mapped.first.$1;
+          }
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadExistingGroup() async {
@@ -193,16 +214,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             )
                           else
                             SizedBox(
-                              width: 300,
+                              width: 340,
                               child: DropdownButtonFormField<String>(
-                                initialValue: _sampleRestaurants.any((r) => r.$1 == _selectedRestaurantId)
+                                key: ValueKey(_selectedRestaurantId),
+                                initialValue: _restaurants.any((r) => r.$1 == _selectedRestaurantId)
                                     ? _selectedRestaurantId
-                                    : _sampleRestaurants.first.$1,
+                                    : _restaurants.first.$1,
                                 decoration: const InputDecoration(labelText: 'Restaurant for Group Order', isDense: true),
-                                items: _sampleRestaurants
-                                    .map((r) => DropdownMenuItem(value: r.$1, child: Text(r.$2)))
+                                items: _restaurants
+                                    .map((r) => DropdownMenuItem(value: r.$1, child: Text(r.$2, overflow: TextOverflow.ellipsis)))
                                     .toList(),
-                                onChanged: (v) => setState(() => _selectedRestaurantId = v ?? 'R001'),
+                                onChanged: (v) => setState(() => _selectedRestaurantId = v ?? _restaurants.first.$1),
                               ),
                             ),
                           ElevatedButton.icon(
