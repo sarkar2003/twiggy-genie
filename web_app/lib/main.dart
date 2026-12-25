@@ -23,6 +23,30 @@ Future<void> main() async {
 class TwiggyGenieApp extends StatelessWidget {
   const TwiggyGenieApp({super.key});
 
+  Widget _shimmerBox({required double height, double? width, double radius = 8}) {
+    return Shimmer.fromColors(
+      baseColor: TwiggyTheme.surface,
+      highlightColor: const Color(0xFF333333),
+      child: Container(
+        height: height,
+        width: width ?? double.infinity,
+        decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(radius)),
+      ),
+    );
+  }
+
+  Widget _buildSidebarShimmer() {
+    return ListView(
+      children: [
+        _shimmerBox(height: 290),
+        const SizedBox(height: 12),
+        _shimmerBox(height: 130),
+        const SizedBox(height: 12),
+        _shimmerBox(height: 90),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -597,6 +621,30 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
     );
   }
 
+  Widget _shimmerBox({required double height, double? width, double radius = 8}) {
+    return Shimmer.fromColors(
+      baseColor: TwiggyTheme.surface,
+      highlightColor: const Color(0xFF333333),
+      child: Container(
+        height: height,
+        width: width ?? double.infinity,
+        decoration: BoxDecoration(color: TwiggyTheme.surface, borderRadius: BorderRadius.circular(radius)),
+      ),
+    );
+  }
+
+  Widget _buildSidebarShimmer() {
+    return ListView(
+      children: [
+        _shimmerBox(height: 290),
+        const SizedBox(height: 12),
+        _shimmerBox(height: 130),
+        const SizedBox(height: 12),
+        _shimmerBox(height: 90),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.of(context).size.width >= 768;
@@ -610,7 +658,9 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
             const SizedBox(width: 8),
             const Text('TWIGGY GENIE', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.2)),
             const SizedBox(width: 12),
-            if (_context['weatherCondition'] != null)
+            if (_connecting && _context['weatherCondition'] == null)
+              _shimmerBox(height: 24, width: 170, radius: 8)
+            else if (_context['weatherCondition'] != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -711,7 +761,7 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                           children: [
                             Expanded(flex: 65, child: _guardOutsideProfile(_buildChatTheater())),
                             const SizedBox(width: 16),
-                            Expanded(flex: 35, child: _buildSidebar()),
+                            Expanded(flex: 35, child: _connecting ? _buildSidebarShimmer() : _buildSidebar()),
                           ],
                         )
                       : _buildChatTheater(),
@@ -733,26 +783,46 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
           padding: const EdgeInsets.only(bottom: 10),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: chips
-                  .map((c) => ActionChip(
-                        backgroundColor: TwiggyTheme.surface,
-                        avatar: const Icon(LucideIcons.sparkles, size: 14, color: TwiggyTheme.gold),
-                        label: Text(c, style: const TextStyle(fontSize: 13)),
-                        onPressed: () => _sendMessage(c),
-                      ))
-                  .toList(),
-            ),
+            child: _connecting
+                ? Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _shimmerBox(height: 32, width: 190, radius: 16),
+                      _shimmerBox(height: 32, width: 145, radius: 16),
+                      _shimmerBox(height: 32, width: 210, radius: 16),
+                    ],
+                  )
+                : Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: chips
+                        .map((c) => ActionChip(
+                              backgroundColor: TwiggyTheme.surface,
+                              avatar: const Icon(LucideIcons.sparkles, size: 14, color: TwiggyTheme.gold),
+                              label: Text(c, style: const TextStyle(fontSize: 13)),
+                              onPressed: () => _sendMessage(c),
+                            ))
+                        .toList(),
+                  ),
           ),
         ),
         Expanded(
-          child: ListView.builder(
-            controller: _scrollCtrl,
-            itemCount: _messages.length,
-            itemBuilder: (_, i) => _buildMessageCard(_messages[i]),
-          ),
+          child: _connecting
+              ? ListView(
+                  children: [
+                    _shimmerBox(height: 86, width: 520),
+                    const SizedBox(height: 12),
+                    Align(alignment: Alignment.centerRight, child: _shimmerBox(height: 54, width: 320)),
+                    const SizedBox(height: 12),
+                    _shimmerBox(height: 104, width: 560),
+                  ],
+                )
+              : ListView.builder(
+                  controller: _scrollCtrl,
+                  itemCount: _messages.length,
+                  itemBuilder: (_, i) => _buildMessageCard(_messages[i]),
+                ),
         ),
         const SizedBox(height: 12),
         _buildComposer(),
@@ -842,22 +912,24 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
         Expanded(
           child: TextField(
             controller: _inputCtrl,
-            enabled: !_isProfileLocked,
+            enabled: !_isProfileLocked && !_connecting,
             onSubmitted: _sendMessage,
             decoration: InputDecoration(
-              hintText: _applyingProfile
-                  ? 'Applying profile changes...'
-                  : (_hasUnappliedProfileChanges
-                      ? 'Press Apply in Profile & Guardrails first...'
-                      : (_voice.listening
-                          ? (_voice.liveTranscript.isEmpty ? 'Listening (${_voice.localeId})...' : _voice.liveTranscript)
-                          : 'Order in English or Hinglish...')),
+              hintText: _connecting
+                  ? 'Syncing profile & live context...'
+                  : (_applyingProfile
+                      ? 'Applying profile changes...'
+                      : (_hasUnappliedProfileChanges
+                          ? 'Press Apply in Profile & Guardrails first...'
+                          : (_voice.listening
+                              ? (_voice.liveTranscript.isEmpty ? 'Listening (${_voice.localeId})...' : _voice.liveTranscript)
+                              : 'Order in English or Hinglish...'))),
             ),
           ),
         ),
         const SizedBox(width: 8),
         ElevatedButton.icon(
-          onPressed: (_streaming || _isProfileLocked) ? null : () => _sendMessage(_inputCtrl.text),
+          onPressed: (_streaming || _isProfileLocked || _connecting) ? null : () => _sendMessage(_inputCtrl.text),
           icon: const Icon(LucideIcons.send, size: 16),
           label: const Text('Send'),
         ),
