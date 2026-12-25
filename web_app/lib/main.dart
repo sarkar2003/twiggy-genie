@@ -1072,79 +1072,120 @@ class _TwiggyWorkspaceScreenState extends State<TwiggyWorkspaceScreen> {
                   ),
                 ),
               ),
-              if (_orders.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(LucideIcons.radio, size: 15, color: TwiggyTheme.primary),
-                            SizedBox(width: 6),
-                            Text('Live Order Tracker (SSE)', style: TextStyle(fontWeight: FontWeight.w700)),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        ..._orders.take(3).map((o) {
-                          final status = (o['status'] ?? 'PLACED').toString();
-                          final stepIdx = switch (status) {
-                            'PLACED' => 1,
-                            'ACCEPTED' => 2,
-                            'PREPARING' => 3,
-                            'OUT_FOR_DELIVERY' => 4,
-                            'DELIVERED' => 5,
-                            _ => 0,
-                          };
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        '${o['restaurant_name']} (${o['order_id']})',
-                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                                      ),
-                                    ),
-                                    Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '$status • ETA ${o['remaining_eta_minutes']} min',
-                                  style: TwiggyTheme.mono(
-                                    size: 11,
-                                    color: status == 'CANCELLED' ? TwiggyTheme.primary : TwiggyTheme.gold,
-                                  ),
-                                ),
-                                if (stepIdx > 0) ...[
-                                  const SizedBox(height: 6),
-                                  LinearProgressIndicator(
-                                    value: stepIdx / 5.0,
-                                    backgroundColor: TwiggyTheme.surfaceAlt,
-                                    color: status == 'DELIVERED' ? TwiggyTheme.gold : TwiggyTheme.primary,
-                                    minHeight: 5,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+              if (_orders.isNotEmpty) ..._buildOrderSections(),
             ],
           ),
         ),
       ],
     );
+  }
+
+  List<Widget> _buildOrderSections() {
+    final activeOrders = _orders.where((o) {
+      final st = (o['status'] ?? '').toString();
+      return st != 'DELIVERED' && st != 'CANCELLED';
+    }).toList();
+    final pastOrders = _orders.where((o) {
+      final st = (o['status'] ?? '').toString();
+      return st == 'DELIVERED' || st == 'CANCELLED';
+    }).toList();
+
+    return [
+      if (activeOrders.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(LucideIcons.radio, size: 15, color: TwiggyTheme.primary),
+                    SizedBox(width: 6),
+                    Text('Active Orders (Live SSE)', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ...activeOrders.take(3).map((o) {
+                  final status = (o['status'] ?? 'PLACED').toString();
+                  final stepIdx = switch (status) {
+                    'PLACED' => 1,
+                    'ACCEPTED' => 2,
+                    'PREPARING' => 3,
+                    'OUT_FOR_DELIVERY' => 4,
+                    _ => 0,
+                  };
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${o['restaurant_name']} (${o['order_id']})',
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                            ),
+                            Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12, color: TwiggyTheme.gold)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$status • ETA ${o['remaining_eta_minutes']} min',
+                          style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.gold),
+                        ),
+                        if (stepIdx > 0) ...[
+                          const SizedBox(height: 6),
+                          LinearProgressIndicator(
+                            value: stepIdx / 5.0,
+                            backgroundColor: TwiggyTheme.surfaceAlt,
+                            color: TwiggyTheme.primary,
+                            minHeight: 5,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ),
+      ],
+      if (pastOrders.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Card(
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+            leading: const Icon(LucideIcons.history, size: 16, color: TwiggyTheme.muted),
+            title: Text(
+              'Order History (${pastOrders.length})',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+            ),
+            children: pastOrders.take(5).map((o) {
+              final status = (o['status'] ?? '').toString();
+              final delivered = status == 'DELIVERED';
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  delivered ? LucideIcons.checkCircle : LucideIcons.ban,
+                  size: 15,
+                  color: delivered ? TwiggyTheme.gold : TwiggyTheme.primary,
+                ),
+                title: Text('${o['restaurant_name']} (${o['order_id']})', style: const TextStyle(fontSize: 13)),
+                subtitle: Text(status, style: TwiggyTheme.mono(size: 11, color: TwiggyTheme.muted)),
+                trailing: Text('Rs.${o['total_rupees']}', style: TwiggyTheme.mono(size: 12)),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    ];
   }
 }
